@@ -25,8 +25,8 @@ interface Props {
   };
 }
 
-// 评审器的结构化调用不是业务工具，历史消息里也可能有，一并过滤
-const INTERNAL_TOOL_RE = /grade|rubric/i;
+// 内部结构化调用不是业务工具，历史消息里也可能有，一并过滤
+const INTERNAL_TOOL_RE = /order_?intent/i;
 
 // 这些工具正在运行时，产物往往还没落成链接；给用户一个"在生成"的反馈
 const FILE_GENERATING_TOOLS = new Set([
@@ -75,12 +75,12 @@ function MessageBubble({
     };
   }, []);
 
-  // 有 parts 就按真实顺序还原；旧消息回退成"工具在上、正文在下"
+  // 有 parts 就按真实顺序还原；旧消息回退成"工具在上、正文在下"。
+  // 注意：这里保留原始 parts 索引，内部工具只在 toolCalls 展示时过滤，
+  // 否则旧消息的 finalStartIndex 会因为数组前移而切错。
   const parts = useMemo<MessagePart[]>(() => {
     if (message.parts && message.parts.length > 0) {
-      return message.parts.filter(
-        (part) => part.type === "text" || !INTERNAL_TOOL_RE.test(part.call.name)
-      );
+      return message.parts;
     }
 
     const toolParts: MessagePart[] = (message.toolCalls ?? [])
@@ -92,10 +92,9 @@ function MessageBubble({
     return [...toolParts, textPart];
   }, [message.parts, message.toolCalls, message.content]);
 
-  // 终稿分界：旧消息没有该字段时按 0 处理，全部正文都算答案
+  // 旧历史兼容：早期有评审修订的消息用 finalStartIndex 标终稿起点。
+  // 新消息不再产生该字段，全部正文就是答案。
   const finalStart = message.finalStartIndex ?? 0;
-  // 第一次修订发生时的草稿结束位置：修订期间用它锁定"第一版草稿"
-  const firstRevision = message.firstRevisionIndex ?? 0;
 
   const toolCalls = useMemo(
     () =>
@@ -104,15 +103,6 @@ function MessageBubble({
         .map((p) => p.call)
         .filter((tc) => !INTERNAL_TOOL_RE.test(tc.name)),
     [parts]
-  );
-  const draftTexts = useMemo(
-    () =>
-      parts
-        .slice(0, finalStart)
-        .filter((p) => p.type === "text")
-        .map((p) => p.text)
-        .filter((t) => t.trim()),
-    [parts, finalStart]
   );
   const answerTexts = useMemo(
     () =>
@@ -123,36 +113,10 @@ function MessageBubble({
         .filter((t) => t.trim()),
     [parts, finalStart]
   );
-  // 第一版草稿：第一次修订前的全部正文，修订期间答案区继续展示它
-  const stableDraftTexts = useMemo(
-    () =>
-      firstRevision > 0
-        ? parts
-            .slice(0, firstRevision)
-            .filter((p) => p.type === "text")
-            .map((p) => p.text)
-            .filter((t) => t.trim())
-        : [],
-    [parts, firstRevision]
-  );
 
   const hasAnswerText = answerTexts.length > 0;
-  const hasDrafts = draftTexts.length > 0;
-
-  // 修订进行中（流式且已经跨过终稿分界）：答案区先钉住第一版草稿，
-  // 不跟随 finalStart 清空，等终稿完成后再一次性替换。
-  const inRevision = !!isStreaming && finalStart > 0;
-  const showStableDraft = inRevision && stableDraftTexts.length > 0;
-  const visibleAnswerTexts = showStableDraft ? stableDraftTexts : answerTexts;
-  // 已展示稳定草稿时冒泡点交给草稿尾部的"审查中"提示，避免两组动画
-  const showAnswerTailDots = !!isStreaming && !showStableDraft;
-  // 抽屉保留所有草稿；修订进行中把当前修订稿也并进去
-  const drawerDraftTexts = showStableDraft
-    ? [...draftTexts, ...answerTexts]
-    : draftTexts;
-
-  const hasProcess =
-    !!isStreaming || !!isInterrupted || toolCalls.length > 0 || hasDrafts;
+  const hasProcess = !!isStreaming || !!isInterrupted || toolCalls.length > 0;
+  const showAnswerTailDots = !!isStreaming;
 
   const status: ProcessStatus = isInterrupted
     ? "interrupted"
@@ -162,13 +126,8 @@ function MessageBubble({
         ? "streaming"
         : "done";
 
-  // 终稿为空但留了草稿：答案区用最后一版草稿兜底，并明确说明它不是终稿
-  const showDraftFallback = !isStreaming && !hasAnswerText && hasDrafts;
-  const fallbackDraft = showDraftFallback ? draftTexts[draftTexts.length - 1] : "";
-
-  // 复制只复制答案区实际展示的内容，不把草稿/过程文本一起带走
-  const visibleCopyText = visibleAnswerTexts.join("\n\n");
-  const copyText = visibleCopyText || (!isStreaming ? fallbackDraft : "");
+  // 复制只复制答案区实际展示的内容
+  const copyText = answerTexts.join("\n\n");
 
   const handleCopy = useCallback(async () => {
     if (!copyText) return;
@@ -251,15 +210,14 @@ function MessageBubble({
             startedAt={message.startedAt}
             endedAt={message.endedAt}
             stepCount={toolCalls.length}
-            hasDrafts={hasDrafts}
-            hasAnswerText={showStableDraft || hasAnswerText}
+            hasAnswerText={hasAnswerText}
             onOpen={() => setDrawerOpen(true)}
           />
         )}
 
-        {/* 答案区：只放最终稿；修订期间改放第一版草稿，终稿完成后一次性替换 */}
-        {visibleAnswerTexts.map((text, idx) => {
-          const isLast = idx === visibleAnswerTexts.length - 1;
+        {/* 答案区：只展示最终正文，不再展示草稿 / 修订稿 */}
+        {answerTexts.map((text, idx) => {
+          const isLast = idx === answerTexts.length - 1;
           return (
             <div key={`answer-${idx}`} className="markdown-body">
               <StreamingMarkdown text={text} />
@@ -270,29 +228,9 @@ function MessageBubble({
           );
         })}
 
-        {/* 修订进行中：草稿末尾提示静候终稿，避免用户以为答案已经定稿 */}
-        {showStableDraft && (
-          <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
-            <BubblingDots className="text-accent" />
-            <span>审查中，完成后自动更新</span>
-          </div>
-        )}
-
-        {/* 审查后没有终稿：用最后一版草稿兜底，并说清它不是终稿 */}
-        {showDraftFallback && (
-          <>
-            <div className="text-[12px] text-ink-3">
-              审查后未生成终稿，以下为最后一版草稿
-            </div>
-            <div className="markdown-body">
-              <StreamingMarkdown text={fallbackDraft} />
-            </div>
-          </>
-        )}
-
         {/* 生成的产物：正文为空时也单独显示，避免只剩一个空气泡 */}
         {showArtifactArea && (
-          <div className={hasAnswerText || showDraftFallback ? "mt-1" : ""}>
+          <div className={hasAnswerText ? "mt-1" : ""}>
             <ArtifactPanel artifacts={artifacts} generating={generating} />
           </div>
         )}
@@ -345,7 +283,6 @@ function MessageBubble({
         phase={live?.phase ?? "idle"}
         phaseLabel={live?.phaseLabel ?? ""}
         toolCalls={toolCalls}
-        draftTexts={drawerDraftTexts}
         showToolCalls={showToolCalls}
       />
     </div>

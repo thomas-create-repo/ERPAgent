@@ -22,7 +22,6 @@ const VALID_PHASES: ReadonlySet<string> = new Set([
   "thinking",
   "planning",
   "executing",
-  "reviewing",
   "done",
 ]);
 
@@ -70,11 +69,6 @@ export function useChat() {
   const toolCallsRef = useRef<ToolCallInfo[]>([]);
   // 与 content/toolCalls 并行的有序分段，记录正文与工具的交替顺序
   const partsRef = useRef<MessagePart[]>([]);
-  // 终稿分界：parts 中该下标之后的 text 才是最终稿，之前的是草稿 / 过程文本
-  const finalStartIndexRef = useRef(0);
-  // 第一次修订发生时的草稿结束位置：修订期间答案区继续显示这段草稿，
-  // 只在收到第一次 revision 时锁定，后续 revision 不再覆盖
-  const firstRevisionIndexRef = useRef<number | null>(null);
   // 本轮是否已收到 done：onComplete 据此避免覆盖已定的收尾文案
   const doneReceivedRef = useRef(false);
   // 本轮是否已收到服务端 error：onComplete 的兜底提示不能盖掉更具体的原因
@@ -97,8 +91,6 @@ export function useChat() {
     toolCallsRef.current = [];
     partsRef.current = [];
     currentToolIdRef.current = "";
-    finalStartIndexRef.current = 0;
-    firstRevisionIndexRef.current = null;
   }, []);
 
   // 重置所有瞬时 UI 状态（todo / 阶段）
@@ -124,8 +116,6 @@ export function useChat() {
         timestamp: Date.now(),
         startedAt: turnStartedAtRef.current || undefined,
         endedAt: undefined,
-        finalStartIndex: finalStartIndexRef.current,
-        firstRevisionIndex: firstRevisionIndexRef.current ?? undefined,
       };
       if (lastMsg?.role === "assistant") {
         return [...prev.slice(0, -1), updated];
@@ -217,8 +207,7 @@ export function useChat() {
       const alwaysHandle =
         event.type === "token" ||
         event.type.startsWith("tool_") ||
-        event.type === "interrupt" ||
-        event.type === "revision";
+        event.type === "interrupt";
       if (!foreground && !alwaysHandle) return;
 
       // 只要事件被真正处理，就刷新"最后活跃时间"，供界面判断是否已经静默卡住。
@@ -249,26 +238,6 @@ export function useChat() {
           setActivityLabel("正在整理");
           updateAssistantMessage();
           break;
-
-        case "revision": {
-          // 终稿从最后一个分段之后开始：之前的正文退化为草稿，只在抽屉里展示
-          finalStartIndexRef.current =
-            typeof event.finalStartIndex === "number"
-              ? event.finalStartIndex
-              : partsRef.current.length;
-          // 只在第一次修订时锁定"第一版草稿"的结束位置：
-          // 后续修订不能改写它，否则答案区会跟着一起往前缩。
-          // 0 是合法下标，必须用 === null 判断，不能用 ||。
-          if (firstRevisionIndexRef.current === null) {
-            firstRevisionIndexRef.current =
-              typeof event.firstRevisionIndex === "number"
-                ? event.firstRevisionIndex
-                : finalStartIndexRef.current;
-          }
-          setActivityLabel("正在整理");
-          updateAssistantMessage();
-          break;
-        }
 
         case "reasoning":
           // 思考内容不进正文，界面上只体现为"正在理解"
@@ -556,8 +525,6 @@ export function useChat() {
       // 新的一轮：活动文案、活跃时间、终稿分界、轮次起点全部重新起算
       doneReceivedRef.current = false;
       errorReceivedRef.current = false;
-      finalStartIndexRef.current = 0;
-      firstRevisionIndexRef.current = null;
       const now = Date.now();
       setActivityLabel("正在理解");
       setLastEventAt(now);
@@ -681,8 +648,6 @@ export function useChat() {
     setActivityLabel("");
     setLastEventAt(0);
     turnStartedAtRef.current = 0;
-    finalStartIndexRef.current = 0;
-    firstRevisionIndexRef.current = null;
   }, [abort, resetAssistantState, resetTransientUi]);
 
   const loadThread = useCallback(
@@ -747,11 +712,8 @@ export function useChat() {
         resetTransientUi();
         setActivityLabel("");
         setLastEventAt(0);
-        // 没有在跑的流就意味着没有进行中的轮次；
-        // 历史消息的终稿分界来自消息自身的 finalStartIndex，这里只归零当前轮
+        // 没有在跑的流就意味着没有进行中的轮次
         turnStartedAtRef.current = 0;
-        finalStartIndexRef.current = 0;
-        firstRevisionIndexRef.current = null;
       }
       if (!streamThreadRef.current) resetAssistantState();
     },

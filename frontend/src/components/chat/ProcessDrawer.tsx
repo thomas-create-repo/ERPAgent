@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { ToolCallInfo } from "@/lib/types";
 import ToolCallDisplay from "./ToolCallDisplay";
-import Markdown from "./Markdown";
 
 interface Props {
   open: boolean;
@@ -17,7 +16,6 @@ interface Props {
   phase: string;
   phaseLabel: string;
   toolCalls: ToolCallInfo[];
-  draftTexts: string[];
   showToolCalls: boolean;
 }
 
@@ -26,7 +24,6 @@ const PHASES = [
   { key: "thinking", label: "思考" },
   { key: "planning", label: "规划" },
   { key: "executing", label: "执行" },
-  { key: "reviewing", label: "审查" },
   { key: "done", label: "完成" },
 ] as const;
 
@@ -41,16 +38,6 @@ function formatDuration(ms: number): string {
   return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
 }
 
-/** 折叠行只放首行摘要，避免大段 Markdown 在收起状态下也参与布局 */
-function firstLine(text: string, max = 80): string {
-  const line =
-    text
-      .split("\n")
-      .map((l) => l.trim())
-      .find(Boolean) ?? "";
-  return line.length > max ? `${line.slice(0, max)}…` : line;
-}
-
 function SectionTitle({ children }: { children: string }) {
   return (
     <div className="font-mono text-[11px] text-ink-3 tracking-wide">{children}</div>
@@ -58,8 +45,8 @@ function SectionTitle({ children }: { children: string }) {
 }
 
 /**
- * 右侧"执行详情"抽屉：状态摘要 / 阶段 / 工具时间线 / 草稿正文。
- * 全部内容都是本轮的旁路信息，最终回答仍然留在消息正文里。
+ * 右侧"执行详情"抽屉：状态摘要 / 阶段 / 工具时间线。
+ * 只展示执行信息，不展示任何草稿或过程正文。
  */
 export default function ProcessDrawer({
   open,
@@ -71,11 +58,8 @@ export default function ProcessDrawer({
   phase,
   phaseLabel,
   toolCalls,
-  draftTexts,
   showToolCalls,
 }: Props) {
-  const [expandedDraft, setExpandedDraft] = useState<number | null>(null);
-
   // Escape 关闭：与预览弹窗保持一致的手感
   useEffect(() => {
     if (!open) return;
@@ -85,11 +69,6 @@ export default function ProcessDrawer({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
-
-  // 关闭时收起展开项，下次打开从折叠态开始
-  useEffect(() => {
-    if (!open) setExpandedDraft(null);
-  }, [open]);
 
   // 服务端渲染没有 document；未打开时也直接不渲染，避免多挂一层遮罩
   if (!open || typeof document === "undefined") return null;
@@ -208,48 +187,6 @@ export default function ProcessDrawer({
             )}
           </section>
 
-          {/* 草稿 / 过程正文：折叠时不渲染 Markdown，避免大段内容白白解析 */}
-          <section className="flex flex-col gap-1.5">
-            <SectionTitle>过程正文 / 草稿</SectionTitle>
-            {draftTexts.length === 0 ? (
-              <div className="text-[12px] text-ink-3">本轮没有保留草稿</div>
-            ) : (
-              <div className="flex flex-col gap-1">
-                {draftTexts.map((text, idx) => {
-                  const expanded = expandedDraft === idx;
-                  const preview = firstLine(text);
-                  return (
-                    <div key={idx} className="min-w-0 border-b border-hairline pb-1 last:border-b-0">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedDraft(expanded ? null : idx)}
-                        aria-expanded={expanded}
-                        className="w-full flex items-center gap-2 h-7 pl-1 pr-2 rounded-[6px] text-left hover:bg-raised/50 transition-colors ease-quiet"
-                      >
-                        {expanded ? (
-                          <ChevronDown size={13} strokeWidth={1.5} className="shrink-0 text-ink-3" />
-                        ) : (
-                          <ChevronRight size={13} strokeWidth={1.5} className="shrink-0 text-ink-3" />
-                        )}
-                        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-2">
-                          草稿 {idx + 1}
-                          {preview && ` · ${preview}`}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10.5px] text-ink-3 tnum">
-                          {text.length} 字
-                        </span>
-                      </button>
-                      {expanded && (
-                        <div className="markdown-body mt-1 max-h-[60vh] overflow-y-auto rounded-[6px] border border-hairline bg-paper px-3 py-2">
-                          <Markdown>{text}</Markdown>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
         </div>
       </div>
     </>,

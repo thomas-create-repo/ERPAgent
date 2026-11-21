@@ -4,7 +4,7 @@
 
     paths.py     路径常量（BACKEND_ROOT / SKILLS_DIR / DOWNLOAD_DIR …）+ .env 加载
     sandbox.py   sandbox_config.toml + 环境变量（TOML > env > 默认）
-    settings.py  LLM / JEV / Mongo / MCP / Agent / 追踪（env → pydantic → 单例）
+    settings.py  LLM / Mongo / MCP / Agent / 追踪（env → pydantic → 单例）
     llm.py       get_llm()
 
 对上层保持历史常量名（``from erpflow.config import SANDBOX_IMAGE`` 继续可用），
@@ -63,7 +63,6 @@ from .sandbox import (
 from .settings import (
     AgentSettings,
     ErpSettings,
-    JevSettings,
     LLMSettings,
     McpSettings,
     MongoSettings,
@@ -83,13 +82,6 @@ LLM_API_KEY = _settings.llm.api_key
 LLM_TEMPERATURE = _settings.llm.temperature
 LLM_MAX_TOKENS = _settings.llm.max_tokens
 LLM_REASONING_EFFORT = _settings.llm.reasoning_effort
-
-DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-JEV_ENDPOINT = _settings.jev.endpoint
-# 兼容旧名字（历史脚本/实验代码仍 import ENDPOINT）
-ENDPOINT = JEV_ENDPOINT
-JEV_MODEL = _settings.jev.model
-REVIEW_ROUTER_PROVIDER = _settings.jev.provider
 
 MONGODB_URI = _settings.mongo.uri
 MONGODB_DB_NAME = _settings.mongo.db_name
@@ -148,13 +140,12 @@ __all__ = [
     "SANDBOX_CONTAINER", "SANDBOX_TOML", "SANDBOX_TOML_DATA", "SandboxSettings",
     "_load_sandbox_toml", "_sandbox_get", "_to_int", "_to_bool",
     # settings
-    "Settings", "LLMSettings", "JevSettings", "ErpSettings", "MongoSettings", "McpSettings",
+    "Settings", "LLMSettings", "ErpSettings", "MongoSettings", "McpSettings",
     "AgentSettings", "TracingSettings", "get_settings", "reset_settings",
     # llm
     "get_llm", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_TEMPERATURE",
     "LLM_MAX_TOKENS", "LLM_REASONING_EFFORT",
     # endpoints / integrations
-    "DEFAULT_JEV_ENDPOINT", "JEV_ENDPOINT", "JEV_MODEL", "ENDPOINT", "REVIEW_ROUTER_PROVIDER",
     "MONGODB_URI", "MONGODB_DB_NAME", "MONGODB_SELECTION_TIMEOUT_MS",
     "ERP_BASE_URL", "HTTP_TIMEOUT", "HTTP_MAX_CONNECTIONS", "MCP_HOST", "MCP_PORT",
     "MCP_SERVER_URL", "MCP_USE_EMBEDDED", "MCP_TRANSPORT", "MCP_PATH", "MCP_URL", "MCP_SSE_URL",

@@ -4,7 +4,6 @@ export type HarnessPhase =
   | "thinking"
   | "planning"
   | "executing"
-  | "reviewing"
   | "done";
 export interface SSETokenEvent {
   type: "token";
@@ -68,7 +67,7 @@ export interface SSETodoUpdateEvent {
 export interface SSEPhaseEvent {
   type: "phase";
   // 后端阶段性事件可能发 result；前端展示层会映射成 done
-  phase: "thinking" | "planning" | "executing" | "reviewing" | "result" | "done";
+  phase: "thinking" | "planning" | "executing" | "result" | "done";
   label: string;
 }
 
@@ -91,20 +90,6 @@ export interface SSEErrorEvent {
   message: string;
 }
 
-/**
- * 终稿分界：此下标之后的 text 才是给用户看的最终稿，
- * 之前的正文都是草稿 / 过程文本。
- */
-export interface SSERevisionEvent {
-  type: "revision";
-  finalStartIndex: number;
-  /**
-   * 第一次修订发生时，草稿在 parts 中的结束位置。
-   * 前端用它锁定"第一版草稿"，修订期间答案区不回退成空。
-   */
-  firstRevisionIndex?: number;
-}
-
 export type SSEEvent =
   | SSETokenEvent
   | SSEToolStartEvent
@@ -117,8 +102,7 @@ export type SSEEvent =
   | SSETodoUpdateEvent
   | SSEPhaseEvent
   | SSEReasoningEvent
-  | SSEErrorEvent
-  | SSERevisionEvent;
+  | SSEErrorEvent;
 
 // ===== 中断数据 =====
 export interface InterruptData {
@@ -178,15 +162,10 @@ export interface ChatMessage {
   startedAt?: number;
   endedAt?: number;
   /**
-   * parts 里的终稿起点：该下标及其之后的 text 是最终稿，
-   * 之前的 text 都是草稿 / 过程文本。旧消息缺省按 0 处理。
+   * 旧历史兼容：曾经有评审修订时，终稿在 parts 中的起点。
+   * 新消息不再产生该字段；界面用它在旧会话里只展示最终文本。
    */
   finalStartIndex?: number;
-  /**
-   * 第一次修订发生时草稿的结束位置：修订期间答案区继续展示这段草稿，
-   * 等终稿完成后再一次性替换。旧消息缺省按 0 处理。
-   */
-  firstRevisionIndex?: number;
 }
 
 // ===== TODO 任务列表 =====

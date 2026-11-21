@@ -24,13 +24,6 @@ SDK_THREAD_ID = server_thread_id(THREAD_ID)
 USER_ID = "user-1"
 USERNAME = "小明"
 
-RUBRIC_END = {
-    "type": "rubric_evaluation_end",
-    "result": "satisfied",
-    "explanation": "满足要求",
-    "criteria": [],
-    "iteration": 1,
-}
 TODOS = [{"content": "查库存", "status": "completed"}]
 
 # server 路径：SDK StreamPart 的实际形状（dict 消息、事件名带 namespace）
@@ -62,9 +55,8 @@ SDK_PARTS = [
             {"tags": []},
         ],
     ),
-    ("custom|analyst:1", RUBRIC_END),
     ("messages|analyst:1", [{"type": "ai", "content": "库存充足"}, {"tags": []}]),
-    ("values", {"phase": "reviewing"}),
+    ("values", {"phase": "result"}),
     ("values", {"todos": TODOS}),
     ("end", {"status": "success"}),
 ]
@@ -78,7 +70,6 @@ EXPECTED_EVENTS = [
     "tool_args",
     "tool_result",
     "tool_end",
-    "review_result",
     "token",
     "phase",
     "todo_update",
@@ -200,7 +191,7 @@ class ChatStreamSdkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["assistant_id"], "lead_agent")
         self.assertEqual(kwargs["input"], {"messages": [{"role": "user", "content": "下单"}]})
         self.assertNotIn("command", kwargs)
-        self.assertEqual(kwargs["stream_mode"], ["messages-tuple", "values", "custom"])
+        self.assertEqual(kwargs["stream_mode"], ["messages-tuple", "values"])
         self.assertTrue(kwargs["stream_subgraphs"])
         self.assertEqual(
             kwargs["config"]["configurable"],
@@ -230,22 +221,13 @@ class ChatStreamSdkTests(unittest.IsolatedAsyncioTestCase):
             {"name": "query_stock", "id": "call-1", "content": "库存 3 件"},
         )
         self.assertEqual(events[7][1], {"id": "call-1"})
+        self.assertEqual(events[8][1], {"content": "库存充足", "source": "analyst"})
+        self.assertEqual(events[9][1], {"phase": "result", "label": "已完成"})
         self.assertEqual(
-            events[8][1],
-            {
-                "verdict": "satisfied",
-                "explanation": "满足要求",
-                "criteria": [],
-                "iteration": 1,
-            },
-        )
-        self.assertEqual(events[9][1], {"content": "库存充足", "source": "analyst"})
-        self.assertEqual(events[10][1], {"phase": "reviewing", "label": "审查中"})
-        self.assertEqual(
-            events[11][1],
+            events[10][1],
             {"phase": "planning", "todos": [{"id": "todo-0", "content": "查库存", "status": "completed"}]},
         )
-        self.assertEqual(events[12][1], {"thread_id": THREAD_ID, "interrupted": False})
+        self.assertEqual(events[11][1], {"thread_id": THREAD_ID, "interrupted": False})
 
     async def test_resume_sends_command_only(self):
         """C4：resume 只传 command（dict），decisions 非空才带 update。"""

@@ -1,6 +1,8 @@
 # ERP Agent 交接文档
 
-本文覆盖当前前端聊天体验、后端 SSE/审查链路、产物下载与查看页，以及后续维护时最容易被踩到的边界。
+本文覆盖当前前端聊天体验、后端 SSE 链路、阶段状态、产物下载与查看页，以及后续维护时最容易被踩到的边界。
+
+> 当前版本已移除 LLM 结果审查（RubricMiddleware）。不再有 rubric、grader、revision、草稿、最终稿重写回路。
 
 ---
 
@@ -11,30 +13,29 @@ backend/
   app/
     gateway/                 FastAPI 网关：对话、历史、上传、MCP、文件服务
     services/
-      chat_stream.py        SSE 生命周期、心跳、done、最终落库
-      chat_turn.py          chunk → SSE 事件、展示消息持久化
-      langgraph_adapter.py  LangGraph SDK StreamPart → 统一输入
-      sse.py                SSE 线格式与响应头
-    repositories/           MongoDB 读写
+      chat_stream.py         SSE 生命周期、心跳、done、最终落库
+      chat_turn.py           chunk → SSE 事件、展示消息持久化
+      langgraph_adapter.py   LangGraph SDK StreamPart → 统一输入
+      sse.py                 SSE 线格式与响应头
+    repositories/            MongoDB 读写
   packages/harness/erpflow/
-    agent/build.py          Agent / 中间件 / 工具装配
-    middlewares/review_gate.py  rubric 前置路由与工具额度止血
-    review/                 阶段、评审策略、JEV 路由
-    memory/prompts.py       主 Agent 系统提示词
+    agent/build.py           Agent / 中间件 / 工具装配
+    middlewares/phase.py     planning / executing / result 阶段状态
+    memory/prompts.py        主 Agent 系统提示词
 
 frontend/
-  src/app/page.tsx          页面装配、历史缓存、线程切换
-  src/app/view/page.tsx     报告查看页（/view?href=...）
-  src/hooks/useChat.ts      对话状态机、parts/工具/最终稿边界
-  src/hooks/useSSE.ts       SSE 解析结果按 rAF 批量派发
+  src/app/page.tsx           页面装配、历史缓存、线程切换
+  src/app/view/page.tsx      报告查看页（/view?href=...）
+  src/hooks/useChat.ts       对话状态机、parts / 工具 / 阶段
+  src/hooks/useSSE.ts        SSE 解析结果按 rAF 批量派发
   src/components/chat/
-    MessageBubble.tsx       答案区 / 过程入口 / 抽屉 / footer
-    ProcessHeader.tsx       “正在思考”入口
-    ProcessDrawer.tsx       右侧执行详情（阶段/工具/草稿）
-    StreamingMarkdown.tsx   按 block memo 的流式 Markdown
-    Markdown.tsx            Markdown 渲染、产物链接下载
-    ArtifactPanel.tsx       产物预览/下载/新标签
-  src/lib/artifact-links.ts 产物链接归一化、下载与 viewer 地址
+    MessageBubble.tsx        答案区 / 执行详情入口 / footer
+    ProcessHeader.tsx        “正在思考”入口
+    ProcessDrawer.tsx        右侧执行详情（阶段 / 工具）
+    StreamingMarkdown.tsx    按 block memo 的流式 Markdown
+    Markdown.tsx             Markdown 渲染、产物链接下载
+    ArtifactPanel.tsx        产物预览 / 下载 / 新标签
+  src/lib/artifact-links.ts  产物链接归一化、下载与 viewer 地址
 ```
 
 ---
@@ -95,15 +96,12 @@ tool_result    {"name": "...", "id": "...", "content": "..."}
 tool_end       {"id": "..."}
 phase          {"phase": "...", "label": "..."}
 todo_update    {"todos": ...}
-review_result  {"verdict":"satisfied|needs_revision|failed", ...}
-revision       {"finalStartIndex": 3, "firstRevisionIndex": 1}
 interrupt      { ...HITL 载荷 }
 done           {"thread_id": "...", "interrupted": bool}
 error          {"message": "..."}
 ```
 
-前端主要消费：`thinking / reasoning / token / tool_* / phase / todo_update / revision / interrupt / done / error`。
-`review_result` 当前只保留在链路里，主界面未直接渲染。
+前端消费：`thinking / reasoning / token / tool_* / phase / todo_update / interrupt / done / error`。
 
 ### 3.3 `ChatTurn` 的展示消息
 
@@ -114,24 +112,21 @@ error          {"message": "..."}
 ```json
 {
   "role": "assistant",
-  "content": "聚合后的全部正文（含草稿）",
+  "content": "聚合后的正文",
   "toolCalls": [...],
   "parts": [
     { "type": "text", "text": "..." },
     { "type": "tool", "call": { ... } }
   ],
-  "finalStartIndex": 3,
-  "firstRevisionIndex": 1,
   "startedAt": 1760000000000,
   "endedAt": 1760000012345
 }
 ```
 
 - `parts`：保留正文/工具的真实顺序。
-- `finalStartIndex`：最后一版修订在 `parts` 中的起点；`parts[finalStartIndex:]` 由前端作为最终稿。
-- `firstRevisionIndex`：第一次修订时的草稿结束位置；用于“第一版草稿保持可见”。
-- `startedAt / endedAt`：整轮耗时。
-- `content / toolCalls` 仍然保留，兼容旧消息和产物提取。
+- `content / toolCalls`：兼容旧消息和产物提取。
+- 新消息不再写 `finalStartIndex / firstRevisionIndex`。
+- 旧历史里如果还有这两个字段，前端只把 `finalStartIndex` 当作“终稿起点”兼容读取，不再展示草稿。
 
 ### 3.4 持久化
 
@@ -141,46 +136,35 @@ error          {"message": "..."}
 
 ---
 
-## 4. 审查、草稿与工具额度
+## 4. 阶段与工具额度
 
-### 4.1 为什么会有“草稿”
+### 4.1 阶段状态
 
-`SafeRubricMiddleware`（`deepagents.RubricMiddleware`）在模型输出后做 rubric 评审：
+`backend/packages/harness/erpflow/middlewares/phase.py`
 
-- `satisfied`：通过；
-- `needs_revision`：注入修订要求，模型继续生成；
-- `failed` / 额度耗尽：结束。
+- `before_agent`：`planning`
+- `after_model`：有工具调用时 `executing`，并把 todos 同步为 `plan`
+- `after_agent`：`result`
 
-因此一次用户请求可能产生多版模型正文。后端保留全部草稿，并通过 `revision` 通知前端划分“过程 / 最终稿”。
+这里只维护阶段和计划，不做任何结果审查，也不会触发模型重写。
 
-### 4.2 工具额度止血
+### 4.2 工具额度
 
-`backend/packages/harness/erpflow/middlewares/review_gate.py`
+`ToolCallLimitMiddleware(run_limit=MAX_TOOL_CALLS)` 仍然保留：
 
-- `execution_signals` 统计 `_review_start` 后的工具消息：
-  - 出现 `Tool call limit exceeded`；
-  - 或工具数达到 `MAX_TOOL_CALLS`；
-  - → `tool_budget_exhausted`；
-- `ReviewExecutionGate` 在额度耗尽时直接 `skip`，不再触发复审；
-- `SafeRubricMiddleware` 看到 `_review_budget_exhausted` 时短路，不评审；
-- `ReviewPolicy.finish` 每轮重置该标记。
+- 工具调用超过上限后，后续工具被拦截；
+- 可能返回 `Tool call limit exceeded`；
+- 前端把停在 running 的工具收口为 error，避免一直转圈。
 
-目的：避免“评审要求补证 → 工具全部被拦截 → 模型连续道歉稿”。
+### 4.3 硬校验
 
-### 4.3 修订措辞
+以下保护不依赖 LLM 审查，继续保留：
 
-`backend/packages/harness/erpflow/memory/prompts.py`
-
-主系统提示词明确：
-
-- 评审是同一轮内部检查，不是新的用户轮次；
-- 修订后直接输出完整最终回答；
-- 禁止“上一轮 / 上一次回复 / 初稿 / 修订稿 / 先说明一处更正”等过程性表述。
-
-如果以后仍出现内部修订痕迹，优先检查：
-1. 系统提示词是否被覆盖；
-2. rubric 注入的 human message 是否被模型当成新回合；
-3. 是否需要额外的 before_model 指令中间件。
+- 工具错误处理
+- 订单字段校验 / 缺失字段中断
+- 人工审批（HITL）
+- 产物链接校验
+- 沙箱熔断与健康检查
 
 ---
 
@@ -195,13 +179,8 @@ error          {"message": "..."}
   - `assistantMsgRef`
   - `toolCallsRef`
   - `partsRef`
-  - `finalStartIndexRef`
-  - `firstRevisionIndexRef`
   - `turnStartedAtRef`
-- `revision` 事件：
-  - 更新 `finalStartIndexRef`；
-  - 第一次修订时更新 `firstRevisionIndexRef`；
-  - `updateAssistantMessage` 同步到消息。
+- 不再处理 `revision` / `finalStartIndex` / `firstRevisionIndex`。
 - `done / error / onError / onComplete` 会给最后一条 assistant 消息补 `endedAt`。
 
 ### 5.2 `useSSE`
@@ -211,28 +190,25 @@ error          {"message": "..."}
 - 流结束/错误前先同步 flush，再 `onComplete / onError`
 - 心跳注释行会被解析器忽略
 
-### 5.3 答案区与过程区
+### 5.3 答案区
 
-`MessageBubble.tsx` 的切分规则：
+`MessageBubble.tsx`：
 
-- `parts[finalStartIndex:]` 中的 **text** → 答案区；
+- `parts` 中的 **text** → 答案区；
 - 所有 **tool** → 右侧抽屉；
-- `parts[:finalStartIndex]` 中的 text → 过程/草稿；
+- 新消息没有终稿分界字段，答案就是全部正文；
+- 旧消息若带 `finalStartIndex`，只读取该下标之后的 text，避免把历史修订稿重新显示出来；
 - `ProcessHeader`：正文上方一行“正在思考 / 思考完成”，点击打开 `ProcessDrawer`；
-- `ProcessDrawer`：状态摘要、5 阶段、工具时间线、草稿正文；
+- `ProcessDrawer`：状态摘要、4 阶段、工具时间线；
 - 工具参数/结果 JSON 只在抽屉里展开，不进入正文。
 
-### 5.4 第一版草稿保持可见
+### 5.4 不再有草稿
 
-关键字段：`firstRevisionIndex`。
-
-- 第一次修订前，答案区正常流式显示第一版；
-- 收到 `revision` 后：
-  - 第一版草稿继续留在答案区；
-  - 末尾显示“审查中，完成后自动更新”+ 冒泡点；
-  - 修订稿在后台流式写入，过程抽屉里可看到当前修订稿；
-- 最终稿完成后，答案区一次性替换为最终稿；
-- 避免“先清空、再重新输出”的跳变。
+- 没有 `revision` 事件
+- 没有“稳定草稿”
+- 没有“审查中，完成后自动更新”
+- 没有“审查后未生成终稿”
+- 没有抽屉里的“过程正文 / 草稿”
 
 ### 5.5 流式 Markdown
 
@@ -254,8 +230,8 @@ error          {"message": "..."}
 
 `Markdown.tsx`
 
-- 产物链接**默认下载**：`?download=1` + `download` 属性；
-- 不再把 `.md` 链接拦截成预览弹窗；
+- 产物链接默认下载：`?download=1` + `download` 属性；
+- 不把 `.md` 链接拦截成预览弹窗；
 - 外部普通链接仍然新标签打开；
 - 图片仍以内嵌图片展示，点击打开原图。
 
@@ -281,17 +257,17 @@ error          {"message": "..."}
 
 1. **不把原始 CoT 放进正文**
    - `reasoning_content` 发 `reasoning` 事件，当前只驱动活动状态；
-   - 不展示、不落库，避免体积和敏感信息问题。
+   - 不展示、不落库。
 
 2. **工具明细与答案分离**
-   - 答案区只承载最终文本；
+   - 答案区只承载正文；
    - 工具原始 JSON 在右侧抽屉；
    - 好处是正文可读、证据可追溯。
 
-3. **审查过程对用户可见但不污染答案**
-   - 草稿保留在过程抽屉；
-   - 第一版草稿在修订期间保持可见；
-   - 最终稿只替换一次，不清空重填。
+3. **移除 LLM 结果审查**
+   - 不再有“生成 → grader 检查 → 重写 → 再检查”；
+   - 用户只会看到一次连续输出；
+   - 质量依赖提示词、工具证据和硬校验，而不是事后 LLM 批改。
 
 4. **下载与预览分离**
    - 链接 = 下载；
@@ -302,10 +278,10 @@ error          {"message": "..."}
 
 ## 7. 已知限制与后续可做项
 
-- **终稿选择**：目前最终稿 = 最后一版修订。额度止血后不会再出现“工具耗尽后继续修订”，但没有实现“最后一版通过稿”作为终稿的选择策略。
-- **旧历史消息**：没有 `finalStartIndex / firstRevisionIndex` 的旧数据按 0 处理；旧会话的草稿在抽屉里，答案区显示聚合正文/最后一版。
+- **没有 LLM 结果审查**：模型可能偶尔多给建议、漏字段；需要靠提示词、工具错误处理、订单字段校验和 HITL 兜底。
+- **旧历史消息**：可能仍有 `finalStartIndex` 或旧修订文本。前端只做最小兼容，不主动迁移旧数据。
 - **原始 CoT**：默认不展示。如需展示，需要单独设计折叠区和脱敏/留存策略。
-- **后台线程并发**：`partsRef / toolCallsRef / finalStartIndexRef` 仍是全局 ref；切换会话时已有既有设计，后续可改为按 thread 隔离。
+- **后台线程并发**：`partsRef / toolCallsRef` 仍是全局 ref；切换会话时已有既有设计，后续可改为按 thread 隔离。
 - **HTML 新标签**：出于安全考虑不直接打开；如需要，应继续走 sandbox viewer。
 - **报告导出格式**：目前报告多为 `.md`，通过 `/view` 渲染；如果希望浏览器原生打开，可以让工具直接生成 `.html`。
 - **移动端**：本项目只做 Web 页面，没有独立移动客户端；窄窗口按普通响应式处理。
@@ -320,17 +296,19 @@ error          {"message": "..."}
 2. 看 `done` 是否已经发出，前端是否仍在等后续写库；
 3. 看工具是否停在 `running`，前端断流会把它们收口为 `error`。
 
-### 出现“上一轮/初稿”措辞
+### 输出重复 / 中途重写
 
-1. 检查 `MAIN_SYSTEM_PROMPT` 是否生效；
-2. 检查是否有自定义 prompt 覆盖；
-3. 检查 rubric 注入的 human message 是否被模型当成新一轮。
+当前版本不应再出现。若出现，检查：
+
+1. 是否误把 `SafeRubricMiddleware` / `ReviewExecutionGate` 重新加回 `build.py`；
+2. 是否有其他中间件调用 `jump_to="model"`；
+3. 是否加载了旧版 LangGraph checkpoint。
 
 ### 下载变成显示正文
 
-1. 检查链接是否被旧版预览逻辑拦截；
-2. 确认 `MarkdownLink` 已走 `?download=1`；
-3. 确认网关返回 `Content-Disposition: attachment`。
+1. 确认 `MarkdownLink` 已走 `?download=1`；
+2. 确认网关返回 `Content-Disposition: attachment`；
+3. 确认没有旧的预览拦截逻辑。
 
 ### 新标签空白
 
@@ -346,10 +324,10 @@ error          {"message": "..."}
 |---|---|
 | SSE 事件 | `backend/app/services/chat_turn.py` |
 | 流生命周期 / 心跳 | `backend/app/services/chat_stream.py` |
-| 审查 / 工具额度 | `packages/harness/erpflow/middlewares/review_gate.py` |
+| 阶段状态 | `packages/harness/erpflow/middlewares/phase.py` |
 | 系统提示词 | `packages/harness/erpflow/memory/prompts.py` |
-| 消息状态与最终稿索引 | `frontend/src/hooks/useChat.ts` |
-| 答案/过程切分 | `frontend/src/components/chat/MessageBubble.tsx` |
+| 消息状态 | `frontend/src/hooks/useChat.ts` |
+| 答案区 / 工具抽屉 | `frontend/src/components/chat/MessageBubble.tsx` |
 | 状态入口 | `frontend/src/components/chat/ProcessHeader.tsx` |
 | 右侧执行详情 | `frontend/src/components/chat/ProcessDrawer.tsx` |
 | 流式 Markdown | `frontend/src/components/chat/StreamingMarkdown.tsx` |

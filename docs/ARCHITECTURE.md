@@ -25,7 +25,7 @@ ERP 后端 (:8081)
 
 1. `POST /api/chat/stream` 建立 SSE
 2. 先落库用户消息（断流也不会丢），再推第一个 `thinking`
-3. Agent 图执行：入口审查路由 → 计划 → 工具/子 Agent → 评审（Grader）→ 输出
+3. Agent 图执行：计划 → 工具/子 Agent → 输出（不再做 LLM 结果复审）
 4. 生成过程中每 1.5 秒保存一次进度；`finally` 用 `asyncio.shield` 兜底
 5. 需要人工确认时发 `interrupt`，前端渲染审批卡片，`POST /api/chat/{thread_id}/resume` 继续
 
@@ -34,7 +34,7 @@ ERP 后端 (:8081)
 | # | 中间件 | 职责 |
 |---|---|---|
 | 1 | SandboxHealthMiddleware | 沙箱健康检查 + 自动重连 |
-| 2 | HarnessPhaseMiddleware | 阶段状态机 + 规则/模型混合路由 |
+| 2 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
 | 3 | ContextInjectionMiddleware | 用户上下文注入 |
 | 3.5 | WarmMemoryMiddleware | 每次模型调用前注入 WARM 摘要（≤4000 字符） |
 | 4 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
@@ -43,10 +43,8 @@ ERP 后端 (:8081)
 | 7 | MemoryUpdateMiddleware | 偏好抽取写入 |
 | 8 | MemoryConsolidationMiddleware | 情节归档 + 遗忘扫描 |
 | 9 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
-| 10 | SafeRubricMiddleware | 框架 Rubric 审查；写操作后禁止自动重放 |
-| 10.5 | ReviewExecutionGate | 按本轮工具记录升级评审 |
-| 11 | ModelCallLimitMiddleware | 模型调用次数限制 |
-| 12 | ToolCallLimitMiddleware | 工具调用次数限制 |
+| 10 | ModelCallLimitMiddleware | 模型调用次数限制 |
+| 11 | ToolCallLimitMiddleware | 工具调用次数限制 |
 
 ## 4. 工具
 
@@ -127,11 +125,10 @@ ERP 后端 (:8081)
 
 ## 8. 关键配置
 
-- `backend/packages/harness/erpflow/review/config.yaml`：审查策略（`mode: auto/always/never`、`strategy: hybrid/rules`）、路由超时、评分维度
 - `backend/packages/harness/erpflow/subagents/configs/*.yaml`：子 Agent 工具集与提示词
 - `backend/config/sandbox_config.toml`：沙箱资源与镜像
 - `.env`：模型、数据库、ERP 地址、记忆开关（见 `.env.example`）
 
 ## 9. 评测与验收
 
-见 `evals/`（业务验收、路由配对评测）与 `docs/` 下的验收记录。所有数字都是本地有限样本，不代表线上 SLA。
+见 `evals/`（业务验收）与 `docs/` 下的验收记录。所有数字都是本地有限样本，不代表线上 SLA。

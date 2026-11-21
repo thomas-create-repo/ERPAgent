@@ -36,7 +36,7 @@ HEARTBEAT_INTERVAL_SECONDS = 10
 
 # LangGraph Server 侧注册的图名与需要的流模式（messages-tuple 由服务端改写为 messages）
 ASSISTANT_ID = "lead_agent"
-STREAM_MODES = ["messages-tuple", "values", "custom"]
+STREAM_MODES = ["messages-tuple", "values"]
 
 Event = tuple[str, dict]
 StreamSource = AsyncIterator[tuple[list[str], str, object]]
@@ -104,8 +104,6 @@ async def _dispatch_chunk(
     """把一条原始流数据交给 ``ChatTurn``，返回 (事件列表, 是否中断)。"""
     if chunk_type == "values":
         return await turn.handle_values(namespace, chunk)
-    if chunk_type == "custom":
-        return await turn.handle_custom(chunk), False
     if chunk_type in ("messages", "messages-tuple"):
         return await turn.handle_message(namespace, chunk), False
     return [], False

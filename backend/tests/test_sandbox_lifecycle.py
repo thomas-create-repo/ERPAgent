@@ -14,7 +14,6 @@ from deepagents.backends.sandbox import (
     FileDownloadResponse,
     FileUploadResponse,
 )
-from langchain_core.messages import HumanMessage
 
 from erpflow.backends.sandbox_holder import (
     bind_sandbox,
@@ -27,11 +26,6 @@ from erpflow.config import skills_store_namespace
 from erpflow.middlewares.sandbox_health import SandboxHealthMiddleware
 from erpflow.middlewares.skills_sync import SkillsSyncMiddleware
 from erpflow.middlewares.user_skills_restore import UserSkillsRestoreMiddleware
-from erpflow.review import (
-    HarnessPhaseMiddleware,
-    load_harness_config,
-    should_use_grader,
-)
 from erpflow.store import MongoDBStore
 
 
@@ -311,55 +305,6 @@ class MongoNamespaceTests(unittest.TestCase):
             MongoDBStore._namespace_prefix_query(("persisted-skills", "alice")),
             {"namespace.0": "persisted-skills", "namespace.1": "alice"},
         )
-
-
-class HarnessReviewSelectionTests(unittest.TestCase):
-    def setUp(self):
-        self.config = load_harness_config()
-        self.middleware = HarnessPhaseMiddleware()
-
-    def test_trivial_messages_skip_grader(self):
-        for text in ("你好", "谢谢", "ERP是什么？", "库存是什么？"):
-            with self.subTest(text=text):
-                self.assertFalse(
-                    should_use_grader([HumanMessage(content=text)], self.config)
-                )
-                update = self.middleware.before_agent(
-                    {"messages": [HumanMessage(content=text)]}, None
-                )
-                self.assertNotIn("rubric", update)
-
-    def test_business_task_injects_matching_rubric(self):
-        text = "查询库存并给出低于安全库存的补货建议"
-        self.assertTrue(
-            should_use_grader([HumanMessage(content=text)], self.config)
-        )
-        update = self.middleware.before_agent(
-            {"messages": [HumanMessage(content=text)]}, None
-        )
-        self.assertEqual(update["_harness_rubric_source"], "auto")
-        self.assertIn("库存", update["rubric"])
-
-    def test_simple_follow_up_clears_checkpointed_auto_rubric(self):
-        update = self.middleware.before_agent(
-            {
-                "messages": [HumanMessage(content="你好")],
-                "rubric": "previous rubric",
-                "_harness_rubric_source": "auto",
-                "_rubric_status": "satisfied",
-            },
-            None,
-        )
-        self.assertEqual(update["rubric"], "")
-        self.assertEqual(update["_harness_rubric_source"], "")
-
-    def test_explicit_rubric_is_not_overridden(self):
-        explicit = "必须由调用方提供的评审标准"
-        update = self.middleware.before_agent(
-            {"messages": [HumanMessage(content="你好")], "rubric": explicit},
-            None,
-        )
-        self.assertNotIn("rubric", update)
 
 
 if __name__ == "__main__":

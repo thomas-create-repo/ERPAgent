@@ -81,7 +81,7 @@ def build_output_contract_prompt(config: dict) -> str:
     """根据 output_format 生成输出契约提示词（注入子Agent system_prompt）。
 
     使 YAML 中声明的输出结构成为子Agent必须遵守的显式契约，
-    并由主Agent的 RubricMiddleware 依据评审标准对子Agent输出做校验。
+    由主 Agent 负责结果整合与输出。
     """
     output_format = _get_output_format(config)
     if output_format is None:

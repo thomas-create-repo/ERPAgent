@@ -53,7 +53,7 @@
 
 ```bash
 cd backend
-uv run pytest tests/test_progressive_skills.py tests/test_sandbox_lifecycle.py tests/test_hybrid_review.py tests/test_jev_router.py tests/test_memory_integration.py tests/test_memory_layer.py -q
+uv run pytest tests/test_progressive_skills.py tests/test_sandbox_lifecycle.py tests/test_memory_integration.py tests/test_memory_layer.py -q
 uv run python tests/measure_skill_prompt.py
 ```
 

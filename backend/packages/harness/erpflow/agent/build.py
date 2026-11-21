@@ -116,7 +116,8 @@ def create_main_agent(
 
     # ===== 1. LLM =====
     llm = get_llm()
-    grader_llm = get_llm(thinking=False)
+    # 订单意图分类只需要快速、非思考模型
+    intent_llm = get_llm(thinking=False)
 
     # ===== 2. Backend - Manager + Stable Proxy + CompositeBackend =====
     # Manager 负责用户级领取/恢复/重建；Proxy 保持 Agent 已持有的后端引用稳定。
@@ -233,12 +234,12 @@ def create_main_agent(
 
     # ===== 5. 组装中间件栈 =====
     # 自定义中间件
-    # Harness 阶段状态机 + 评审器
+    # Harness 阶段状态机（仅 phase / plan，不做结果审查）
     from ..middlewares.context_injection import ContextInjectionMiddleware
     from ..middlewares.memory_consolidation import MemoryConsolidationMiddleware
     from ..middlewares.memory_update import MemoryUpdateMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
-    from ..middlewares.review_gate import ReviewExecutionGate, SafeRubricMiddleware
+    from ..middlewares.phase import HarnessPhaseMiddleware
     from ..middlewares.runtime_binding import RuntimeBindingMiddleware
     from ..middlewares.sandbox_breaker import SandboxCircuitBreakerMiddleware
     from ..middlewares.sandbox_health import SandboxHealthMiddleware
@@ -246,14 +247,6 @@ def create_main_agent(
     from ..middlewares.tools_summarization import ToolsSummarizationMiddleware
     from ..middlewares.user_skills_restore import UserSkillsRestoreMiddleware
     from ..middlewares.warm_memory import WARM_MEMORY_SLOT, WarmMemoryMiddleware
-    from ..review import HarnessPhaseMiddleware, load_harness_config
-
-    # 读取 Harness DSL 配置中的评审迭代上限
-    _harness_config = load_harness_config()
-    _review_cfg = _harness_config.get("review", {}) if isinstance(_harness_config, dict) else {}
-    _review_max_iterations = _review_cfg.get("max_iterations", 3)
-    from ..review import build_review_router
-    router_llm = build_review_router(_review_cfg)
 
     # 注意：create_deep_agent 内部已自动添加：
     # - SummarizationMiddleware（自动摘要 + compact_conversation 工具）
@@ -300,9 +293,9 @@ def create_main_agent(
             on_rebuild=_rehydrate_after_sandbox_rebuild if managed_sandbox else None,
             check_interval=SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
         ),                                                            # 1. 沙箱健康检查 + 重建
-        HarnessPhaseMiddleware(router_model=router_llm),               # 2. 混合路由 + rubric 注入
+        HarnessPhaseMiddleware(),                                     # 2. 阶段状态机（不审查）
         ContextInjectionMiddleware(user_context=user_context),        # 3. 用户上下文注入
-        OrderIntakeMiddleware(router_model=router_llm),               # 3.5 订单意图路由 + 缺字段确定性中断
+        OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
         WarmMemoryMiddleware(store=store, user_id=user_context.user_id),
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
@@ -311,11 +304,7 @@ def create_main_agent(
         MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好提取（WARM）
         MemoryConsolidationMiddleware(store=store, user_id=user_context.user_id),   # 7.5 情节归档 + 遗忘（COLD）
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
-        # --- Harness 评审器（RubricMiddleware）---
-        # 收到 rubric 后，grader 子Agent 结构化产出 satisfied/needs_revision/failed，
-        # needs_revision 时自动打回模型重做，形成真实 Review 回路（非 prompt 软约束）
-        SafeRubricMiddleware(model=grader_llm, max_iterations=_review_max_iterations),
-        ReviewExecutionGate(_harness_config),  # after_agent 逆序：先升级，再审查
+        # 结果审查（RubricMiddleware）已移除：不再自动重写用户答案。
         # --- 框架内置中间件（调用限制）---
         ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS),          # 模型调用上限
         ToolCallLimitMiddleware(run_limit=MAX_TOOL_CALLS),            # 工具调用上限

@@ -3,7 +3,7 @@
 三个集合同属「一次会话」这个聚合：
     conversations     会话元数据（归属、标题、时间）
     display_messages  前端展示消息（用户可见的对话记录）
-    harness_traces    阶段流转与评审判定（可观测/审计）
+    harness_traces    阶段流转记录（可观测/审计）
 
 这里只做数据访问，不含任何 Agent 生命周期或 HTTP 语义。
 """
@@ -70,8 +70,7 @@ async def get_display_messages(thread_id: str) -> list:
 async def save_harness_trace(thread_id: str, trace: list) -> None:
     """保存 Harness 阶段流转 trace。
 
-    记录 Planning → Executing → Review → Result 的时间线，
-    以及评审器的结构化判定结果，支持事后审计「哪一步卡住了」。
+    记录 Planning → Executing → Result 的时间线，支持事后审计「哪一步卡住了」。
     """
     db = get_db()
     await db.harness_traces.update_one(

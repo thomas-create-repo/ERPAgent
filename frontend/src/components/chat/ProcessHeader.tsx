@@ -10,7 +10,6 @@ interface Props {
   startedAt?: number;
   endedAt?: number;
   stepCount: number;
-  hasDrafts: boolean;
   hasAnswerText: boolean;
   onOpen: () => void;
 }
@@ -39,7 +38,6 @@ export default function ProcessHeader({
   startedAt,
   endedAt,
   stepCount,
-  hasDrafts,
   hasAnswerText,
   onOpen,
 }: Props) {
@@ -120,8 +118,6 @@ export default function ProcessHeader({
           · {stepCount} 步
         </span>
       )}
-
-      {hasDrafts && <span className="shrink-0">· 含草稿</span>}
 
       <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
     </button>

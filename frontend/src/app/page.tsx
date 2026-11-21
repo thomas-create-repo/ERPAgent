@@ -26,8 +26,8 @@ function toChatMessages(raw: RawMsg[]): ChatMessage[] {
     timestamp: (m.timestamp as number) || Date.now(),
     startedAt: (m.startedAt as number) || undefined,
     endedAt: (m.endedAt as number) || undefined,
+    // 兼容旧会话：新消息不会再产生 finalStartIndex
     finalStartIndex: (m.finalStartIndex as number) ?? undefined,
-    firstRevisionIndex: (m.firstRevisionIndex as number) ?? undefined,
   }));
 }
 
@@ -36,7 +36,7 @@ function signature(msgs: ChatMessage[]): string {
   return msgs
     .map(
       (m) =>
-        `${m.role}:${m.content.length}:${(m.toolCalls ?? []).length}:${(m.parts ?? []).length}:${m.startedAt ?? 0}:${m.endedAt ?? 0}:${m.finalStartIndex ?? 0}:${m.firstRevisionIndex ?? 0}`
+        `${m.role}:${m.content.length}:${(m.toolCalls ?? []).length}:${(m.parts ?? []).length}:${m.startedAt ?? 0}:${m.endedAt ?? 0}:${m.finalStartIndex ?? 0}`
     )
     .join("|");
 }

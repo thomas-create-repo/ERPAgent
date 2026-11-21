@@ -68,8 +68,8 @@ class DisplayMessage(BaseModel):
 
 
 # ============================================================
-# Harness 架构结构化状态模型（Planning → Executing → Review → Result）
-# 用于替代 prompt 软约束：阶段、计划、评审结果都是可校验的强类型数据
+# Harness 架构结构化状态模型（Planning → Executing → Result）
+# 阶段与计划仍是可校验的强类型数据；不再包含结果评审。
 # ============================================================
 
 class Phase(str, Enum):  # noqa: UP042 —— 保持 str+Enum，避免 StrEnum 改变 str() 结果影响已存 checkpoint
@@ -77,7 +77,6 @@ class Phase(str, Enum):  # noqa: UP042 —— 保持 str+Enum，避免 StrEnum �
     thinking = "thinking"      # 思考中（初始态）
     planning = "planning"      # Planning：生成任务规划
     executing = "executing"    # Executing：调用工具/子Agent执行
-    reviewing = "reviewing"    # Review：评审器校验结果
     result = "result"          # Result：结构化输出最终结果
 
 
@@ -96,17 +95,3 @@ class Plan(BaseModel):
     steps: list[PlanStep] = Field(default_factory=list, description="规划步骤列表")
     created_at: str = Field(default_factory=lambda: datetime.now().isoformat())
     current_step: str | None = Field(default=None, description="当前执行中的步骤 id")
-
-
-class ReviewResult(BaseModel):
-    """Harness Review 阶段的产物：评审器对执行结果的判定
-
-    由 RubricMiddleware 的 grader 子Agent 产出，结构化而非 LLM 自述文本。
-    """
-    verdict: Literal[
-        "satisfied", "needs_revision", "failed",
-        "max_iterations_reached", "grader_error",
-    ] = Field(..., description="评审判定")
-    explanation: str = Field(default="", description="评审结论说明")
-    criteria: list[dict] = Field(default_factory=list, description="逐条评审标准判定")
-    iteration: int = Field(default=0, description="评审迭代次数")

@@ -1,13 +1,10 @@
 # WSL 修复版启动与回退
 
-## 混合审查更新
+## 审查机制说明
 
-当前默认使用 `review.strategy: hybrid`：明确场景按规则判断，模糊请求调用现有 DeepSeek 模型，执行记录可升级审查。无需新增 Key；模糊请求会增加一次有超时限制的路由调用。修改 `backend/packages/harness/erpflow/review/config.yaml` 后重启后端生效。
+当前版本已移除自动结果审查（RubricMiddleware / ReviewExecutionGate）。Agent 只按 `planning → executing → result` 输出，不会在生成后自动重写答案。
 
-可测试“你好”“什么是库存，请查询缺货零件”“沿用刚才的方案，把第二家的量翻倍”。检查日志 Review route 与 Harness trace 中的 review_decision。订单写入仍须审批；写工具或子任务委派后评审未通过，不自动重放整轮任务。
-
-离线回归：`cd backend && uv run pytest tests/test_hybrid_review.py -v`。
-本次修改前代码标签为 `review-before-hybrid-20260917`，可用独立 git worktree 对照；不要使用硬重置覆盖本地改动。
+如需调整阶段状态，修改 `backend/packages/harness/erpflow/middlewares/phase.py` 后重启后端生效。
 
 ## 本次修复
 

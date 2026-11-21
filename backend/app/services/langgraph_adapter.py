@@ -12,7 +12,7 @@ W1b 只准备适配能力，不切换生产流量：网关仍走进程内 ``sess
 # 控制类事件：不产生业务事件。error 由 chat_stream 的现有异常分支统一封装
 IGNORED_MODES = frozenset({"metadata", "end", "error"})
 # data 原样透传的模式
-PASSTHROUGH_MODES = frozenset({"values", "custom"})
+PASSTHROUGH_MODES = frozenset({"values"})
 # data 是 [message, metadata] 元组的模式（messages-tuple 只是请求侧别名）
 MESSAGE_MODES = frozenset({"messages", "messages-tuple"})
 

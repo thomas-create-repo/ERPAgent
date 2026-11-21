@@ -35,20 +35,14 @@ class AdaptStreamPartTests(unittest.TestCase):
     def test_split_event_drops_empty_segments(self):
         self.assertEqual(split_event("values"), ("values", []))
         self.assertEqual(split_event("values|"), ("values", []))
-        self.assertEqual(split_event("custom|analyst:1"), ("custom", ["analyst:1"]))
+        self.assertEqual(split_event("values|analyst:1"), ("values", ["analyst:1"]))
 
-    def test_values_and_custom_passthrough(self):
+    def test_values_passthrough(self):
         state = {"phase": "executing", "todos": [{"content": "查库存", "status": "pending"}]}
         namespace, mode, payload = adapt_stream_part("values", state)
         self.assertEqual(namespace, [])
         self.assertEqual(mode, "values")
         self.assertIs(payload, state)
-
-        custom = {"type": "rubric_evaluation_end", "result": "satisfied"}
-        namespace, mode, payload = adapt_stream_part("custom|analyst:1", custom)
-        self.assertEqual(namespace, ["analyst:1"])
-        self.assertEqual(mode, "custom")
-        self.assertIs(payload, custom)
 
     def test_control_events_ignored(self):
         self.assertIsNone(adapt_stream_part("metadata", {"run_id": "r1"}))
@@ -57,7 +51,7 @@ class AdaptStreamPartTests(unittest.TestCase):
 
     def test_message_payload_keeps_tuple_shape(self):
         message = {"type": "ai", "content": "你好"}
-        metadata = {"tags": ["review_router"]}
+        metadata = {"tags": ["internal"]}
 
         namespace, mode, payload = adapt_stream_part(
             "messages-tuple|analyst:1", [message, metadata]
@@ -73,10 +67,10 @@ class AdaptStreamPartTests(unittest.TestCase):
         self.assertEqual(payload, [message, {}])
 
     def test_message_field_reads_object_and_dict(self):
-        ai = AIMessage(content="对象", name="rubric_grader")
+        ai = AIMessage(content="对象", name="assistant")
         self.assertEqual(message_field(ai, "type"), "ai")
         self.assertEqual(message_field(ai, "content"), "对象")
-        self.assertEqual(message_field(ai, "name"), "rubric_grader")
+        self.assertEqual(message_field(ai, "name"), "assistant")
         self.assertIsNone(message_field(ai, "tool_call_id"))
 
         tool = ToolMessage(content="结果", tool_call_id="call-1", name="query_stock")
@@ -258,94 +252,6 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tokens, [{"content": "库存充足", "source": "main"}])
         self.assertEqual(turn.assistant_content, "库存充足")
 
-    async def test_review_router_tags_filtered(self):
-        turn = self.turn()
-        events = await turn.handle_message(
-            [],
-            [
-                {"type": "ai", "content": "internal route decision"},
-                {"tags": ["review_router"]},
-            ],
-        )
-        self.assertEqual(events, [])
-
-    async def test_review_router_continuations_filtered_without_ids(self):
-        """E1：首块带 tags + name，后续 name=None 只有 args，且 id 全部缺失。"""
-        turn = self.turn()
-        first = await turn.handle_message(
-            [],
-            [
-                {
-                    "type": "ai",
-                    "content": "",
-                    "tool_call_chunks": [
-                        {"name": "ReviewRoute", "args": "", "id": None},
-                    ],
-                },
-                {"tags": ["review_router"]},
-            ],
-        )
-        self.assertEqual(first, [])
-
-        collected = []
-        for args in ('{"', "deci", 'sion": "review"}'):
-            collected.extend(await turn.handle_message(
-                [],
-                [
-                    {
-                        "type": "ai",
-                        "content": "",
-                        "tool_call_chunks": [
-                            {"name": None, "args": args, "id": None},
-                        ],
-                    },
-                    {"tags": []},
-                ],
-            ))
-        # 内部消息后续的文本片段同样不得作为正文
-        collected.extend(await turn.handle_message(
-            [],
-            [{"type": "ai", "content": "internal reasoning"}, {"tags": []}],
-        ))
-
-        self.assertEqual([name for name, _ in collected if name in ("tool_args", "token")], [])
-        self.assertEqual(turn.tool_calls, [])
-
-    async def test_review_router_continuations_filtered_by_call_id(self):
-        """E1：id 只在首块出现时，后续片段按 tool_call id 继续丢弃。"""
-        turn = self.turn()
-        first = await turn.handle_message(
-            [],
-            [
-                {
-                    "type": "ai",
-                    "content": "",
-                    "tool_call_chunks": [
-                        {"name": "ReviewRoute", "args": "", "id": "call-route"},
-                    ],
-                },
-                {"tags": ["review_router"]},
-            ],
-        )
-        self.assertEqual(first, [])
-
-        rest = await turn.handle_message(
-            [],
-            [
-                {
-                    "type": "ai",
-                    "content": "",
-                    "tool_call_chunks": [
-                        {"name": None, "args": '{"decision": "review"}', "id": "call-route"},
-                        {"name": None, "args": '{"more": 1}', "id": None},
-                    ],
-                },
-                {"tags": []},
-            ],
-        )
-        self.assertEqual([name for name, _ in rest if name == "tool_args"], [])
-        self.assertEqual(turn.tool_calls, [])
-
     async def test_business_tool_sequence_unchanged(self):
         """E2：正常业务工具仍按 tool_start → tool_args → tool_result → tool_end 输出。"""
         turn = self.turn()
@@ -384,36 +290,23 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn.tool_calls[0]["args"], '{"part_no": 1}')
 
     async def test_internal_and_business_calls_in_same_turn(self):
-        """E3：同一轮里评审调用与业务工具调用互不干扰。"""
+        """同一轮里内部订单意图调用与业务工具调用互不干扰。"""
         turn = self.turn()
-        # 评审路由器：首块带标签，后续只有 args
-        await turn.handle_message(
+        internal = await turn.handle_message(
             [],
             [
                 {
                     "type": "ai",
-                    "id": "msg-router",
-                    "content": "",
-                    "tool_call_chunks": [{"name": "ReviewRoute", "args": "", "id": "call-route"}],
-                },
-                {"tags": ["review_router"]},
-            ],
-        )
-        leaked = await turn.handle_message(
-            [],
-            [
-                {
-                    "type": "ai",
-                    "id": "msg-router",
+                    "id": "msg-intent",
                     "content": "",
                     "tool_call_chunks": [
-                        {"name": None, "args": '{"decision": "review"}', "id": "call-route"},
+                        {"name": "OrderIntentDecision", "args": "", "id": "call-intent"}
                     ],
                 },
                 {"tags": []},
             ],
         )
-        self.assertEqual(leaked, [])
+        self.assertEqual(internal, [])
 
         business = await turn.handle_message(
             [],
@@ -450,110 +343,6 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text[0][1]["content"], "库存充足")
         self.assertEqual([call["name"] for call in turn.tool_calls], ["query_stock"])
 
-    async def test_revision_marks_final_start_index(self):
-        """评审要求修订：revision 事件标出最终稿起点，草稿仍保留在 parts 里。"""
-        turn = self.turn()
-        await turn.handle_message(
-            [], [{"type": "ai", "content": "初稿"}, {"tags": []}]
-        )
-        self.assertEqual(len(turn.assistant_parts), 1)
-
-        events = await turn.handle_message(
-            [],
-            [
-                {"type": "human", "name": "rubric_grader", "content": "revise"},
-                {"tags": []},
-            ],
-        )
-        self.assertEqual([name for name, _ in events], ["revision"])
-        self.assertEqual(
-            events[0][1]["finalStartIndex"], len(turn.assistant_parts)
-        )
-        self.assertEqual(events[0][1]["firstRevisionIndex"], 1)
-
-        await turn.handle_message(
-            [], [{"type": "ai", "content": "终稿"}, {"tags": []}]
-        )
-
-        entry = turn.snapshot()[-1]
-        self.assertEqual(entry["finalStartIndex"], 1)
-        self.assertEqual(entry["firstRevisionIndex"], 1)
-        # 草稿与终稿都要保留，前端按 finalStartIndex 切分
-        self.assertEqual(
-            [part["text"] for part in entry["parts"]], ["初稿", "终稿"]
-        )
-        self.assertEqual(
-            entry["parts"][entry["finalStartIndex"]:],
-            [{"type": "text", "text": "终稿"}],
-        )
-
-    async def test_second_revision_keeps_first_revision_index(self):
-        """多次修订：firstRevisionIndex 记第一次，finalStartIndex 跟到最后一次。"""
-        turn = self.turn()
-        await turn.handle_message(
-            [], [{"type": "ai", "content": "初稿"}, {"tags": []}]
-        )
-        first = await turn.handle_message(
-            [],
-            [
-                {"type": "human", "name": "rubric_grader", "content": "revise"},
-                {"tags": []},
-            ],
-        )
-        self.assertEqual(
-            first[0][1], {"finalStartIndex": 1, "firstRevisionIndex": 1}
-        )
-
-        await turn.handle_message(
-            [], [{"type": "ai", "content": "修订稿一"}, {"tags": []}]
-        )
-        second = await turn.handle_message(
-            [],
-            [
-                {"type": "human", "name": "rubric_grader", "content": "revise again"},
-                {"tags": []},
-            ],
-        )
-        self.assertEqual(
-            second[0][1], {"finalStartIndex": 2, "firstRevisionIndex": 1}
-        )
-
-        await turn.handle_message(
-            [], [{"type": "ai", "content": "修订稿二"}, {"tags": []}]
-        )
-
-        entry = turn.snapshot()[-1]
-        self.assertEqual(entry["firstRevisionIndex"], 1)
-        self.assertEqual(entry["finalStartIndex"], 2)
-        self.assertEqual(
-            [part["text"] for part in entry["parts"]],
-            ["初稿", "修订稿一", "修订稿二"],
-        )
-        self.assertEqual(
-            entry["parts"][entry["finalStartIndex"]:],
-            [{"type": "text", "text": "修订稿二"}],
-        )
-
-    async def test_revision_pending_fallback(self):
-        """没有 grader human 消息时，needs_revision 标记在修订稿首段前兑现。"""
-        turn = self.turn()
-        await turn.handle_custom(
-            {
-                "type": "rubric_evaluation_end",
-                "result": "needs_revision",
-                "explanation": "missing evidence",
-                "criteria": [],
-                "iteration": 1,
-            }
-        )
-        events = await turn.handle_message(
-            [], [{"type": "ai", "content": "修订稿"}, {"tags": []}]
-        )
-        names = [name for name, _ in events]
-        self.assertIn("revision", names)
-        self.assertLess(names.index("revision"), names.index("token"))
-        self.assertEqual(turn.assistant_content, "修订稿")
-
     async def test_interrupt_value_wrapper_restores_card(self):
         turn = self.turn()
         actions = [
@@ -584,7 +373,6 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
         parts = [
             ("metadata", {"run_id": "run-1"}),
             ("values", {"phase": "executing"}),
-            ("custom|analyst:1", {"type": "rubric_evaluation_end", "result": "satisfied"}),
             (
                 "messages|analyst:1",
                 [{"type": "ai", "content": "库存充足"}, {"tags": []}],
@@ -599,12 +387,10 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
             namespace, mode, payload = adapted
             if mode == "values":
                 events, _ = await turn.handle_values(namespace, payload)
-            elif mode == "custom":
-                events = await turn.handle_custom(payload)
             else:
                 events = await turn.handle_message(namespace, payload)
             names.extend(name for name, _ in events)
 
-        self.assertEqual(names, ["phase", "review_result", "thinking", "token"])
+        self.assertEqual(names, ["phase", "thinking", "token"])
         self.assertEqual(turn.phase, "executing")
         self.assertEqual(turn.assistant_content, "库存充足")

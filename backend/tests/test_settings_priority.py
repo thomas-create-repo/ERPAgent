@@ -3,7 +3,6 @@
 对应 ``erpflow/config/`` 包。断言的是**行为**（谁覆盖谁、默认值是多少、路径指向
 哪里），不绑定内部实现细节——重命名模块不应让这些测试失效。
 """
-import os
 import tomllib
 from pathlib import Path
 
@@ -251,16 +250,3 @@ def test_integrations_erp_env_file_resolves_to_real_file():
     assert erp_client_config.ENV_FILE is None or erp_client_config.ENV_FILE.is_file()
     if (PROJECT_ROOT / ".env").is_file() and not (BACKEND_DIR / ".env").is_file():
         assert erp_client_config.ENV_FILE == PROJECT_ROOT / ".env"
-
-
-def test_decision_endpoint_is_configurable():
-    """端点来自 TYPESAFE_URL；默认值是官方 systemone，可被实例参数覆盖。"""
-    from erpflow.review import JevRouter
-
-    assert "typesafe" in erp_config.DEFAULT_JEV_ENDPOINT
-    assert erp_config.JEV_ENDPOINT == os.getenv(
-        "TYPESAFE_URL", erp_config.DEFAULT_JEV_ENDPOINT
-    )
-    assert erp_config.ENDPOINT == erp_config.JEV_ENDPOINT  # 兼容别名
-    assert JevRouter(api_key="k").endpoint == erp_config.JEV_ENDPOINT
-    assert JevRouter(api_key="k", endpoint="http://local.test/v1").endpoint == "http://local.test/v1"

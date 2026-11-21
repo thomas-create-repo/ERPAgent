@@ -1,7 +1,7 @@
 """内部结构化调用不得以业务工具的形式冒泡到前端。
 
-W1c-fix3：``OrderIntentDecision`` / ``ReviewRoute`` / ``grade_rubric`` 这类
-``with_structured_output`` 绑定出来的工具名，在 SDK 流里可能晚于 args 片段出现
+``OrderIntentDecision`` 这类 ``with_structured_output`` 绑定出来的工具名，
+在 SDK 流里可能晚于 args 片段出现
 （甚至只在第 3 个片段才带 name）。参数字节必须先缓冲，等名称确认后再决定
 「补发」还是「整体丢弃」，且不能影响正常业务工具的完整事件序列。
 """
@@ -88,48 +88,24 @@ class ToolLeakFilterTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result, [])
 
-    async def test_f2_all_internal_names_suppressed(self):
-        """F2：OrderIntentDecision / ReviewRoute / grade_rubric 全部被抑制。"""
-        for name in ("OrderIntentDecision", "ReviewRoute", "grade_rubric"):
-            with self.subTest(name=name):
-                turn = self.turn()
-                events = await turn.handle_message(
-                    [],
-                    ai_chunk([
-                        chunk(name=name, args='{"a"', call_id=f"call-{name}"),
-                        chunk(args=": 1}", call_id=f"call-{name}"),
-                    ]),
-                )
-                self.assertEqual(events, [])
-                self.assertEqual(turn.tool_calls, [])
-
-                result = await turn.handle_message(
-                    [], tool_result(name, f"call-{name}")
-                )
-                self.assertEqual(result, [])
-
-    async def test_f2_review_router_tags_drop_whole_message(self):
-        """F2：tags 含 review_router 的消息整体丢弃（含 token / 参数）。"""
+    async def test_f2_internal_name_suppressed(self):
+        """F2：OrderIntentDecision 被抑制。"""
+        name = "OrderIntentDecision"
         turn = self.turn()
         events = await turn.handle_message(
             [],
-            [
-                {
-                    "type": "ai",
-                    "content": "route decision",
-                    "tool_call_chunks": [chunk(name="ReviewRoute", args='{"a": 1}')],
-                },
-                {"tags": ["review_router"]},
-            ],
+            ai_chunk([
+                chunk(name=name, args='{"a"', call_id=f"call-{name}"),
+                chunk(args=": 1}", call_id=f"call-{name}"),
+            ]),
         )
         self.assertEqual(events, [])
-
-        continuation = await turn.handle_message(
-            [],
-            ai_chunk([chunk(args='{"more"'), chunk(args=": 2}")]),
-        )
-        self.assertEqual(continuation, [])
         self.assertEqual(turn.tool_calls, [])
+
+        result = await turn.handle_message(
+            [], tool_result(name, f"call-{name}")
+        )
+        self.assertEqual(result, [])
 
     async def test_f3_business_tool_keeps_full_sequence(self):
         """F3：业务工具仍按 tool_start → tool_args → tool_result → tool_end 输出。"""

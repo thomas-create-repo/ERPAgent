@@ -53,7 +53,7 @@ erpflow  →  app     禁止
 | `skills/` | 技能加载与渐进披露（`progressive.py`）；技能数据在 `backend/skills/` |
 | `middlewares/` | 每个关注点一个中间件 |
 | `memory/` | 三层记忆（HOT=checkpoint / WARM / COLD） |
-| `review/` | 阶段状态机（phase）+ 路由策略（policy）+ 决策模型适配（jev）+ `config.yaml` |
+| `middlewares/phase.py` | 阶段状态机（planning / executing / result） |
 | `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(Mongo 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) |
 | `tools/` | 自定义工具 + 外部 MCP 客户端 |
 | `integrations/erp/` | ERP HTTP 客户端、状态字典、审批事实查询、23 个领域工具（唯一实现） |

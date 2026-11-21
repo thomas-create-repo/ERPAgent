@@ -75,7 +75,7 @@ async def _one(case):
             kw['backend']=StateBackend();kw['memory']=[]
             kw['tools']=[t for t in kw['tools'] if t.name in names]
             for spec in kw.get('subagents') or []:spec['tools']=[t for t in spec.get('tools',[]) if t.name in names]
-            # Production prompts, review, skills and HITL kept; no host shell or web tools.
+            # Production prompts, skills and HITL kept; no host shell or web tools.
             return create_deep_agent(**kw)
         manager=SimpleNamespace(get_sandbox=lambda *a: (_ for _ in ()).throw(RuntimeError('evaluation uses state-only sandbox')))
         stack.enter_context(patch.dict('sys.modules',{'erpflow.backends.sandbox_manager':SimpleNamespace(sandbox_manager=manager)}))
@@ -83,7 +83,6 @@ async def _one(case):
         stack.enter_context(patch.object(main,'create_deep_agent',safe_builder))
         stack.enter_context(patch('erpflow.tools.mcp_client.load_mcp_tools_sync',return_value=registry.tools))
         stack.enter_context(patch.object(main,'get_llm',lambda **kw:get_llm(**{**kw,'timeout':60,'max_retries':0})))
-        stack.enter_context(patch('erpflow.review.build_review_router',lambda cfg:get_llm(thinking=False,timeout=15,max_retries=0,max_tokens=400)))
         stack.enter_context(patch.object(main,'MAX_MODEL_CALLS',12));stack.enter_context(patch.object(main,'MAX_TOOL_CALLS',20))
         uid='eval-'+case['id'];tokens=bind_runtime(uid,store)
         try:
@@ -117,7 +116,7 @@ async def _one(case):
     result={'id':case['id'],'kind':case['kind'],'seconds':round(time.perf_counter()-started,3),
             'error':error,'answer':output,'interrupts':interrupts,'erp_events':erp.events,'orders':erp.orders,
             'model_calls':usage.calls,'model_errors':usage.errors,'tool_calls':usage.tools,
-            'review_decision':state.get('review_decision'),'review_signals':state.get('_review_signals')}
+            }
     result.update(judge(case,erp,output,interrupts,error))
     return result
 

@@ -2,12 +2,12 @@
 
 ## 范围
 
-真实 DeepSeek 调用 + `create_main_agent` 原有组装，保留系统提示、业务子 Agent、规则/模型审查、Skills、记忆中间件和 HITL。
+真实 DeepSeek 调用 + `create_main_agent` 原有组装，保留系统提示、业务子 Agent、Skills、记忆中间件和 HITL。
 四个 MCP 工具注册模块的原函数与参数契约不变，用注册适配器接入 LangChain；函数内 ERP HTTP 客户端替换为内存业务数据。
 不是 HTTP/SSE MCP 传输测试，不访问真实 Java ERP，也不创建真实订单。
 
 隔离差异：StateBackend 替代 Docker/LocalShell；内存 Store/Checkpointer 替代 MongoDB；禁用搜索、下载、技能安装、图表与宿主文件工具；框架 memory 文件加载关闭，但项目主提示保留。
-路由固定使用 DeepSeek 非思考（本机可能配置 JEV）；主模型保留项目思考配置，模型请求禁用 SDK 自动重试。
+主模型保留项目思考配置，模型请求禁用 SDK 自动重试。
 因此结果称“真实模型 + 模拟 ERP 的业务流程验收”，不能叫完整生产环境成功率。
 
 ## 任务设计与口径
@@ -42,7 +42,7 @@ API Key 仅使用本地 .env，不写入结果。输出目录必须不存在，�
 dataset.json 保存题目、fixture、验收答案；manifest.json 保存Git版本、脚本哈希、数据哈希和环境差异。
 results.jsonl 保存每题结果、输出、审批载荷、工具轨迹、ERP事实状态、模型usage与耗时。
 summary.json 保存总体/分组通过率、nearest-rank P95、观测输入输出token。
-耗时包含构建Agent、模型、审查及自动模拟审批，不包含人类真实等待、生产网络ERP或Docker开销。小样本P95不能当线上性能SLO。
+耗时包含构建Agent、模型及自动模拟审批，不包含人类真实等待、生产网络ERP或Docker开销。小样本P95不能当线上性能SLO。
 模型usage来自回调已返回响应；无usage和失败响应的费用不能推算为零。没有当前价目及账单核对，不输出货币成本。
 
 首版只有当前方案单臂评测，没有“优化前后提升”结论。简历应带模拟环境、样本数和次数，不能写成线上成功率。

@@ -22,16 +22,6 @@ class LLMSettings(BaseModel):
     reasoning_effort: str = "high"
 
 
-class JevSettings(BaseModel):
-    """审查路由（决策模型）配置。"""
-
-    provider: str = "deepseek"
-    endpoint: str = "https://api.typesafe.ai/v1/systemone"
-    api_key: str = ""
-    model: str = "jev-1.13.0"
-    timeout_seconds: float = 8.0
-
-
 class MongoSettings(BaseModel):
     uri: str = "mongodb://localhost:27017"
     db_name: str = "erp_agent"
@@ -101,7 +91,6 @@ class Settings(BaseModel):
     """全部业务配置的聚合视图。"""
 
     llm: LLMSettings
-    jev: JevSettings
     mongo: MongoSettings
     erp: ErpSettings
     mcp: McpSettings
@@ -120,13 +109,6 @@ def _build_settings() -> Settings:
             temperature=0.1,
             max_tokens=4096,
             reasoning_effort=get_env("LLM_REASONING_EFFORT", "high"),
-        ),
-        jev=JevSettings(
-            provider=get_env("REVIEW_ROUTER_PROVIDER", "deepseek"),
-            endpoint=get_env("TYPESAFE_URL", "https://api.typesafe.ai/v1/systemone"),
-            api_key=get_env("TYPESAFE_API_KEY", ""),
-            model=get_env("TYPESAFE_MODEL", "jev-1.13.0"),
-            timeout_seconds=float(get_env("TYPESAFE_TIMEOUT", "8")),
         ),
         mongo=MongoSettings(
             uri=get_env("MONGODB_URI", "mongodb://localhost:27017"),

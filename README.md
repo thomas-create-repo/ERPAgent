@@ -31,7 +31,7 @@
 | Python | 3.13+ | 后端与 Mock ERP |
 | [uv](https://docs.astral.sh/uv/) | 最新 | 装 Python 依赖 |
 | Node.js | 18+ | 前端 |
-| DeepSeek API Key | — | 对话、评审、联网搜索共用 |
+| DeepSeek API Key | — | 对话、联网搜索共用 |
 
 ## 快速开始
 
@@ -181,8 +181,8 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   │       ├── graph.py         #   LangGraph Server 图入口（make_lead_agent）
 │   │       ├── checkpointer.py  #   checkpointer 工厂（Mongo / 内存兜底）
 │   │       ├── agent/           #   Agent 装配（build）+ 沙箱引导（bootstrap）
-│   │       ├── middlewares/ memory/           #   中间件 / 三层记忆
-│   │       ├── review/          #   阶段机 + 路由策略 + 决策模型适配（config.yaml）
+│   │       ├── middlewares/     #   中间件（phase / 沙箱 / 记忆 / 审批等）
+│   │       ├── memory/          #   三层记忆
 │   │       ├── skills/          #   技能加载与渐进披露
 │   │       ├── backends/        #   Docker 沙箱 + 池维护 + 孤儿清理
 │   │       ├── tools/           #   自定义工具 + MCP 客户端
@@ -199,7 +199,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   ├── ruff.toml
 │   └── uv.lock
 ├── docker/                      # 沙箱镜像 Dockerfile
-├── evals/                       # 业务验收与路由评测
+├── evals/                       # 业务验收
 ├── docs/                        # 架构说明与验收记录
 ├── compose.yaml                 # MongoDB / PostgreSQL
 └── .env.example

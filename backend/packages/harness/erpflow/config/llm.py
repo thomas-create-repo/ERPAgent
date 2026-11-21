@@ -1,6 +1,6 @@
 """LLM 工厂：按配置创建 DeepSeek 客户端。
 
-主 Agent 用思考模式；需要强制结构化输出的内部评审器用非思考模式，
+主 Agent 用思考模式；订单意图等内部结构化分类用非思考模式，
 避免 DeepSeek 拒绝 ``tool_choice`` 参数。
 """
 from langchain_deepseek import ChatDeepSeek

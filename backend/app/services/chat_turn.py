@@ -1,7 +1,7 @@
 """单轮对话的 SSE 事件状态机。
 
 把「Agent 流式输出」翻译成前端事件（token / tool_start / tool_result / phase /
-todo_update / review_result / interrupt），并负责展示消息的节流持久化。
+todo_update / interrupt），并负责展示消息的节流持久化。
 
 一个 ``ChatTurn`` 实例 = 一次请求；调用方只做三件事：
     拿到事件 → 通过 SSE 下发 → 出错时兜底保存
@@ -28,14 +28,13 @@ from erpflow.log_utils import web_logger
 PHASE_LABELS = {
     "planning": "规划中",
     "executing": "执行中",
-    "reviewing": "审查中",
     "result": "已完成",
     "thinking": "思考中",
 }
 
-# 内部结构化调用（评审器、订单意图分类器）不是业务工具，不该出现在前端工具列表里
-# OrderIntentDecision / ReviewRoute 是 with_structured_output 绑定的工具名，会冒泡到 messages 流
-INTERNAL_TOOL_PATTERN = re.compile(r"(grade|rubric|order_?intent|review_?route)", re.I)
+# 内部结构化调用不是业务工具，不该出现在前端工具列表里。
+# OrderIntentDecision 是 with_structured_output 绑定的工具名，会冒泡到 messages 流。
+INTERNAL_TOOL_PATTERN = re.compile(r"order_?intent", re.I)
 
 # 单条工具结果 / 参数回传前端的截断长度
 TOOL_RESULT_LIMIT = 1000
@@ -69,20 +68,9 @@ class ChatTurn:
         self.pending_separator = False
         self.thinking_emitted = False
 
-        # 最终稿在 parts 中的起点：评审要求修订后，由此下标起的 parts 属于最终稿，
-        # 之前的都是过程/草稿。前端据此切分展示，历史消息仍保留全部草稿。
-        self.final_start_index = 0
-        # 第一次修订的起点：多次修订时保持不变，供前端识别「这段回答被修订过」
-        self.first_revision_index: int | None = None
-        # 评审已判定 needs_revision，但还没有等到修订后的首段输出。
-        self._revision_pending = False
-        # 修订稿必须写进新的 text part：否则会续写进草稿段落，切分点失效。
-        self._revision_boundary_pending = False
-
         self.phase = "thinking"
         self.last_phase = "thinking"
         self.last_todos_sig = None
-        self.last_review_sig = None
         self.harness_trace: list[dict] = []
 
         self._assistant_entry: dict | None = None
@@ -93,16 +81,14 @@ class ChatTurn:
         self._persist_task: asyncio.Task | None = None
         self._persist_dirty = False
 
-        # 内部调用（review_router 等）一旦确认，后续增量也必须一并丢弃。
-        # SDK 序列化后 tags / name / id 都可能只在后续片段才出现，所以参数字节
+        # 内部调用一旦确认，后续增量也必须一并丢弃。
+        # SDK 序列化后 name / id 都可能只在后续片段才出现，所以参数字节
         # 先按调用缓冲，等名称出现后再决定「补发」还是「整体丢弃」。
         self._suppressed_call_ids: set[str] = set()
-        self._suppressed_message_ids: set[str] = set()
         self._call_buffers: dict[tuple, dict] = {}
         self._last_call_key: tuple | None = None
         self._call_seq = 0
         self._current_message_id = ""
-        self._internal_message_open = False
 
     # ------------------------------------------------------------------ 持久化
     def _entry(self) -> dict:
@@ -119,10 +105,6 @@ class ChatTurn:
         self._assistant_entry["content"] = self.assistant_content
         self._assistant_entry["toolCalls"] = self.tool_calls or None
         self._assistant_entry["parts"] = self.assistant_parts or None
-        # 最终稿起点：前端按 parts[finalStartIndex:] 取最终稿，之前视为过程/草稿
-        self._assistant_entry["finalStartIndex"] = self.final_start_index
-        # 首次修订起点：未修订过为 None，前端据此判断有无修订痕迹
-        self._assistant_entry["firstRevisionIndex"] = self.first_revision_index
         # 每次同步起止时间：流式期间 endedAt 为 None，结束时再写入最终值
         self._assistant_entry["startedAt"] = self.started_at
         self._assistant_entry["endedAt"] = self.ended_at
@@ -201,36 +183,14 @@ class ChatTurn:
             self._last_persist = now
             self._schedule_persist()
 
-    def _mark_revision(self) -> list[Event]:
-        """把当前 parts 长度记为最终稿起点，并通知前端切换展示。
-
-        评审要求修订时调用：此前的 parts 是过程/草稿（保留），此后的输出是最终稿。
-        多次修订时 firstRevisionIndex 只记第一次，finalStartIndex 每次更新。
-        """
-        if self.first_revision_index is None:
-            self.first_revision_index = len(self.assistant_parts)
-        self.final_start_index = len(self.assistant_parts)
-        self._revision_pending = False
-        # 下一段正文要另起 part，避免被合并进草稿段落导致切分点对不上
-        self._revision_boundary_pending = True
-        return [("revision", {
-            "finalStartIndex": self.final_start_index,
-            "firstRevisionIndex": self.first_revision_index,
-        })]
-
     def _append_text_part(self, text: str) -> None:
         """把一段正文追加到最后一个 text part；中间隔着工具就新起一段。"""
         if not text:
             return
-        if (
-            not self._revision_boundary_pending
-            and self.assistant_parts
-            and self.assistant_parts[-1].get("type") == "text"
-        ):
+        if self.assistant_parts and self.assistant_parts[-1].get("type") == "text":
             self.assistant_parts[-1]["text"] += text
         else:
             self.assistant_parts.append({"type": "text", "text": text})
-        self._revision_boundary_pending = False
 
     def append_assistant(self) -> None:
         """把本轮助手消息并入 display_messages（流结束或审批中断时调用一次）。
@@ -265,7 +225,7 @@ class ChatTurn:
 
     # -------------------------------------------------------------- 事件分发
     async def handle_values(self, namespace, chunk) -> tuple[list[Event], bool]:
-        """处理 values 流：结构化状态（阶段 / todo / 评审 / 中断）。
+        """处理 values 流：结构化状态（阶段 / todo / 中断）。
 
         Returns:
             (事件列表, 是否命中中断)。命中中断时调用方应立即收尾并结束本轮。
@@ -273,18 +233,6 @@ class ChatTurn:
         events: list[Event] = []
         if not isinstance(chunk, dict):
             return events, False
-
-        # 评审路由的判定（只在主图，不含子图）
-        if not namespace and chunk.get("review_decision"):
-            decision = chunk["review_decision"]
-            signature = json.dumps(decision, ensure_ascii=False, sort_keys=True)
-            if signature != self.last_review_sig:
-                self.last_review_sig = signature
-                self.harness_trace.append({
-                    "type": "review_decision",
-                    **decision,
-                    "timestamp": datetime.now().isoformat(),
-                })
 
         # 阶段流转（来自 HarnessPhaseMiddleware 写入的 state.phase）
         new_phase = chunk.get("phase")
@@ -333,45 +281,9 @@ class ChatTurn:
 
         return events, False
 
-    async def handle_custom(self, chunk) -> list[Event]:
-        """处理 custom 流：评审器等中间件推的结构化事件。"""
-        events: list[Event] = []
-        if not isinstance(chunk, dict):
-            return events
-
-        event_type = chunk.get("type", "")
-        if event_type == "rubric_evaluation_start":
-            # 评审器开始 grading → 进入审查阶段
-            if self.phase != "reviewing":
-                self.phase = "reviewing"
-                self.last_phase = "reviewing"
-                events.append(("phase", {"phase": "reviewing", "label": "审查中"}))
-        elif event_type == "rubric_evaluation_end":
-            # 评审未通过、将打回重做：这里只置标记，等修订稿真正开始时再定起点
-            if chunk.get("result") == "needs_revision":
-                self._revision_pending = True
-            review_data = {
-                "verdict": chunk.get("result", ""),
-                "explanation": chunk.get("explanation", ""),
-                "criteria": chunk.get("criteria", []),
-                "iteration": chunk.get("iteration", 0),
-            }
-            self.harness_trace.append({
-                "type": "review",
-                **review_data,
-                "timestamp": datetime.now().isoformat(),
-            })
-            events.append(("review_result", review_data))
-        return events
-
     async def handle_message(self, namespace, chunk) -> list[Event]:
         """处理 messages 流：工具调用、工具结果、助手文本。"""
         events: list[Event] = []
-        # 路由器的判定是内部控制数据，既不是回答也不是用户可见的工具调用
-        metadata = chunk[1] if isinstance(chunk, (tuple, list)) and len(chunk) > 1 else {}
-        tags = metadata.get("tags") if isinstance(metadata, dict) else None
-        internal_tag = "review_router" in (tags or [])
-
         token = chunk[0] if isinstance(chunk, (list, tuple)) and len(chunk) >= 1 else chunk
         if token is None:
             return events
@@ -381,16 +293,7 @@ class ChatTurn:
         content = message_field(token, "content", "")
         tool_call_chunks = message_field(token, "tool_call_chunks", None)
         message_id = message_field(token, "id", "") or ""
-        # 名称 / 附加参数后面多处要用，先取出来复用
-        source_name = message_field(token, "name")
         extra = message_field(token, "additional_kwargs", {}) or {}
-
-        # rubric_grader 注入的 human 消息 = 评审要求修订：从这一刻起后面的输出是最终稿
-        if token_type == "human" and (
-            source_name == "rubric_grader"
-            or (isinstance(extra, dict) and extra.get("lc_source") == "rubric_grader")
-        ):
-            return self._mark_revision()
 
         # 换了一条 AI 消息：上一条消息的工具缓冲随之失效。
         # （msg id 缺失的片段沿用当前消息；工具结果要复用缓冲，不能清）
@@ -400,27 +303,8 @@ class ChatTurn:
                 self._last_call_key = None
             self._current_message_id = message_id
 
-        # 首个片段带 review_router 标签：登记这条消息 / 这组 tool_call，后续片段不再放行
-        if internal_tag:
-            self._suppress_internal(message_id, tool_call_chunks)
-            return events
-
-        if message_id:
-            # 换了一条消息，上一条内部消息的退化标记随之失效
-            if message_id not in self._suppressed_message_ids:
-                self._internal_message_open = False
-            else:
-                return events
-
-        # 没有 id 的内部消息（token / tool_args / tool_result 片段）按顺序整体丢弃
-        if not message_id and self._internal_message_open:
-            return events
-
         # AIMessage with tool_call_chunks → tool_start / tool_args
         if tool_call_chunks:
-            # 修订稿以工具调用开头：先标记最终稿起点，再追加工具 part
-            if self._revision_pending:
-                events.extend(self._mark_revision())
             for call in tool_call_chunks:
                 call_name = message_field(call, "name") or ""
                 call_args = message_field(call, "args") or ""
@@ -464,19 +348,14 @@ class ChatTurn:
             return events
 
         # AIMessage 纯文本 → token 事件
-        # 只把模型（AI）的文本当作回答；跳过 Human/System 注入消息
-        # （例如 rubric 评审器注入的英文修订反馈，绝不能展示给用户）。
-        is_internal = (
-            source_name == "rubric_grader"
-            or (isinstance(extra, dict) and extra.get("lc_source") == "rubric_grader")
-        )
+        # 只把模型（AI）的文本当作回答；跳过 Human/System 注入消息。
         is_ai_text = token_type in ("ai", "AIMessageChunk")
 
         # DeepSeek 把思考过程单独放在 additional_kwargs.reasoning_content 里，
         # 与正文是两路数据。这里单发 reasoning 事件，不并入 assistant_content，
         # 也不参与落库：思考过程不该出现在历史消息里，更不该混进正文。
         reasoning = extra.get("reasoning_content") if isinstance(extra, dict) else None
-        if is_ai_text and not is_internal and isinstance(reasoning, str) and reasoning:
+        if is_ai_text and isinstance(reasoning, str) and reasoning:
             events.append((
                 "reasoning",
                 {"content": reasoning, "source": source_label(namespace)},
@@ -484,15 +363,7 @@ class ChatTurn:
 
         # 纯空白分片必须原样透传：流式输出时 "\n\n" 经常单独成一个 chunk，
         # 过滤掉会导致标题粘连正文、列表项挤成一行、表格贴着上一段。
-        if (
-            is_ai_text
-            and not is_internal
-            and isinstance(content, str)
-            and content != ""
-        ):
-            # 修订稿的第一段正文：先标记最终稿起点，再写正文
-            if self._revision_pending:
-                events.extend(self._mark_revision())
+        if is_ai_text and isinstance(content, str) and content != "":
             # 可见文本意味着上一组工具调用已经结束，旧调用的兜底指针失效
             self._last_call_key = None
             # 只有出现可见字符才结束 thinking，纯换行不应让"思考中"提前消失
@@ -588,25 +459,6 @@ class ChatTurn:
         buffer["args"] = []
         return events
 
-    def _suppress_internal(self, message_id: str, tool_call_chunks) -> None:
-        """登记一条内部消息：整条消息与其中的 tool_call 后续片段都不再放行。
-
-        SDK 序列化后 ``tags`` 只在首片段出现、tool_call 的 ``id`` 也可能只在首片段
-        出现，因此同时记录消息 id、调用 id 和「当前消息仍是内部消息」的标记。
-        """
-        if message_id:
-            self._suppressed_message_ids.add(message_id)
-        self._internal_message_open = True
-        for call in tool_call_chunks or []:
-            call_id = message_field(call, "id", "") or ""
-            if not call_id:
-                continue
-            self._suppressed_call_ids.add(call_id)
-            buffer = self._call_buffers.get(("id", call_id))
-            if buffer is not None:
-                buffer["suppressed"] = True
-                buffer["args"] = []
-        self._last_call_key = None
 
     async def _handle_tool_message(self, token, content) -> list[Event]:
         """工具结果：更新 buffer 状态、补 todo 事件、推 tool_result / tool_end。"""
