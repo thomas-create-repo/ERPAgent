@@ -5,6 +5,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, Runtime
@@ -48,6 +49,11 @@ class SandboxHealthMiddleware(AgentMiddleware[AgentState[Any], None, Any]):
         # acquire，第一个 run 的 after_agent 却把唯一的 lease 释放掉。
         self._lease_depth = 0
         self._lease_lock = threading.Lock()
+        # 每个 run 的 context 单独计数；避免两个并发 run 共用一个 bool 时
+        # 其中一个异常释放掉另一个的租约。
+        self._lease_held: ContextVar[int] = ContextVar(
+            f"sandbox_lease_held_{id(self)}", default=0
+        )
         self.tools = []
 
     @property
@@ -70,6 +76,63 @@ class SandboxHealthMiddleware(AgentMiddleware[AgentState[Any], None, Any]):
         self._acquire_lease()
         return None
 
+    def before_model(
+        self, state: AgentState[Any], runtime: Runtime[None]
+    ) -> dict[str, Any] | None:
+        # resume 路径可能不再经过 before_agent；在模型调用前补租约。
+        self._ensure_lease()
+        self._refresh_lease()
+        return None
+
+    async def abefore_model(
+        self, state: AgentState[Any], runtime: Runtime[None]
+    ) -> dict[str, Any] | None:
+        self._ensure_lease()
+        self._refresh_lease()
+        return None
+
+    def after_model(
+        self, state: AgentState[Any], runtime: Runtime[None]
+    ) -> dict[str, Any] | None:
+        self._refresh_lease()
+        return None
+
+    async def aafter_model(
+        self, state: AgentState[Any], runtime: Runtime[None]
+    ) -> dict[str, Any] | None:
+        self._refresh_lease()
+        return None
+
+    def wrap_model_call(self, request, handler):
+        try:
+            return handler(request)
+        except BaseException:
+            # 客户端断流/取消/模型异常：如果 after_agent 不会执行，这里至少
+            # 把当前 context 的 lease 释放掉。
+            self._release_lease()
+            raise
+
+    async def awrap_model_call(self, request, handler):
+        try:
+            return await handler(request)
+        except BaseException:
+            self._release_lease()
+            raise
+
+    def wrap_tool_call(self, request, handler):
+        try:
+            return handler(request)
+        except BaseException:
+            self._release_lease()
+            raise
+
+    async def awrap_tool_call(self, request, handler):
+        try:
+            return await handler(request)
+        except BaseException:
+            self._release_lease()
+            raise
+
     def after_agent(
         self, state: AgentState[Any], runtime: Runtime[None]
     ) -> dict[str, Any] | None:
@@ -90,17 +153,34 @@ class SandboxHealthMiddleware(AgentMiddleware[AgentState[Any], None, Any]):
             acquire = getattr(self._sandbox_manager, "acquire_lease", None)
             if callable(acquire) and acquire(self._user_id):
                 self._lease_depth += 1
+                self._lease_held.set(self._lease_held.get() + 1)
+
+    def _ensure_lease(self) -> None:
+        """resume 或中断恢复后，如果当前 context 没有租约则补一次。"""
+        if self._lease_held.get() == 0:
+            self._acquire_lease()
+
+    def _refresh_lease(self) -> None:
+        if self._sandbox_manager is None:
+            return
+        refresh = getattr(self._sandbox_manager, "refresh_lease", None)
+        if callable(refresh):
+            refresh(self._user_id)
 
     def _release_lease(self) -> None:
         if self._sandbox_manager is None:
             return
+        if self._lease_held.get() <= 0:
+            return
         with self._lease_lock:
             if self._lease_depth <= 0:
+                self._lease_held.set(0)
                 return
             release = getattr(self._sandbox_manager, "release_lease", None)
             if callable(release):
                 release(self._user_id)
             self._lease_depth -= 1
+            self._lease_held.set(self._lease_held.get() - 1)
 
     def _check_and_recover(self) -> None:
         # LocalShell fallback 没有 Manager，保持原有开发模式语义。

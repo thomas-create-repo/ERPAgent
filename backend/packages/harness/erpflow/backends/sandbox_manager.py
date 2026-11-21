@@ -36,7 +36,7 @@ from ..config import (
 )
 from ..log_utils import sandbox_logger
 from .custom_opensandbox import CustomOpenSandbox
-from .sandbox_cache import sandbox_cache
+from .sandbox_cache import SandboxCacheUnavailable, sandbox_cache
 from .sandbox_entry import (
     SandboxEntry,
     SandboxState,
@@ -296,7 +296,14 @@ class SandboxManager:
                 self._user_map[user_id] = name
             self._destroy_entry(raced_entry)
 
-        self._persist(entry)
+        if not self._persist(entry):
+            with self._lock:
+                if self._entries.get(name) is entry:
+                    self._remove_entry(entry)
+            self._destroy_entry(entry)
+            raise RuntimeError(
+                f"Sandbox cache unavailable for {user_id}; destroyed unregistered sandbox"
+            )
         sandbox_logger.info(f"New sandbox created for {user_id}: {name}")
         return sandbox
 
@@ -315,7 +322,14 @@ class SandboxManager:
         """按缓存映射恢复用户容器；容器已停/已删则顺手清缓存。"""
         import docker
 
-        doc = self._cache.find(user_id)
+        try:
+            doc = self._cache.find_strict(user_id)
+        except SandboxCacheUnavailable as exc:
+            # 不能把 Mongo 故障当成“没有缓存”：那会在旧容器仍运行时
+            # 再创建一个同 user-data 的容器，产生并发写。
+            raise RuntimeError(
+                f"Sandbox cache unavailable for {user_id}; refusing to create a duplicate sandbox"
+            ) from exc
         if not doc:
             return None
 
@@ -337,7 +351,7 @@ class SandboxManager:
                 sandbox_logger.info(
                     f"Cached container not running ({container.status}), cleaning cache"
                 )
-                self._cache.delete(user_id)
+                self._cache.delete_if_current(user_id, container_name)
                 return None
 
             # 旧版本创建的容器没有 /mnt/user-data bind mount；复用会在
@@ -353,7 +367,7 @@ class SandboxManager:
                     container.remove(force=True)
                 except Exception:
                     pass
-                self._cache.delete(user_id)
+                self._cache.delete_if_current(user_id, container_name)
                 return None
 
             sandbox = CustomOpenSandbox(container_name=container_name)
@@ -370,7 +384,7 @@ class SandboxManager:
             return sandbox
         except docker.errors.NotFound:
             sandbox_logger.info("Cached container not found, cleaning cache")
-            self._cache.delete(user_id)
+            self._cache.delete_if_current(user_id, container_name)
             return None
         except Exception as exc:
             sandbox_logger.warning(f"Failed to restore from MongoDB cache: {exc}")
@@ -430,8 +444,8 @@ class SandboxManager:
 
         if entry is not None:
             self._destroy_entry(entry)
+            self._cache.delete_if_current(user_id, entry.container_name)
             sandbox_logger.info(f"Sandbox destroyed for user: {user_id}")
-        self._cache.delete(user_id)
 
     def destroy_all(self) -> None:
         """销毁所有沙箱。"""
@@ -471,7 +485,7 @@ class SandboxManager:
         """回收超时的空闲沙箱。"""
         now = datetime.now()
         detached: list[SandboxEntry] = []
-        users: list[str] = []
+        stale_targets: list[tuple[str, str]] = []
         with self._lock:
             for entry in list(self._entries.values()):
                 if entry.state not in (SandboxState.CLAIMED, SandboxState.CACHED):
@@ -499,14 +513,14 @@ class SandboxManager:
                     f"(idle {idle_time.total_seconds()/60:.0f}min)"
                 )
                 if entry.user_id:
-                    users.append(entry.user_id)
+                    stale_targets.append((entry.user_id, entry.container_name))
                 self._remove_entry(entry)
                 detached.append(entry)
 
         for entry in detached:
             self._destroy_entry(entry)
-        for user_id in users:
-            self._cache.delete(user_id)
+        for user_id, container_name in stale_targets:
+            self._cache.delete_if_current(user_id, container_name)
 
     # ============================================================
     # 健康检查 / 租约
@@ -544,6 +558,13 @@ class SandboxManager:
             entry = self._entry_of(user_id)
             if entry is not None:
                 entry.touch()
+                container_name = entry.container_name
+            else:
+                container_name = ""
+        if container_name:
+            cache_touch = getattr(self._cache, "touch", None)
+            if callable(cache_touch):
+                cache_touch(user_id, container_name)
 
     def acquire_lease(self, user_id: str) -> bool:
         """标记正在运行的 Agent 流，防止超时回收误删工作中的容器。"""
@@ -556,6 +577,19 @@ class SandboxManager:
             entry.touch()
             return True
 
+    def refresh_lease(self, user_id: str) -> None:
+        """心跳：活跃 run 每次模型调用都刷新租约时间。
+
+        after_agent 在 interrupt / 客户端断流 / 取消时不一定执行；旧的
+        120 分钟租约会让容器被错误占用很久。心跳 + 较短的 stale timeout
+        让“没有 after_agent”的 run 能在有限时间内被回收。
+        """
+        with self._lock:
+            entry = self._entry_of(user_id)
+            if entry is not None and entry.active_runs > 0:
+                entry.lease_last_updated = datetime.now()
+                entry.touch()
+
     def release_lease(self, user_id: str) -> None:
         """释放运行租约；异常清理路径也不会让计数变为负数。"""
         with self._lock:
@@ -566,6 +600,83 @@ class SandboxManager:
                     datetime.now() if entry.active_runs else None
                 )
                 entry.touch()
+
+    def cleanup_orphan_cached_containers(self) -> int:
+        """回收缓存已登记、但当前进程没有 entry 的长期空闲用户容器。
+
+        进程重启后 ``cleanup_stale_user_containers`` 只清未登记容器；已登记
+        容器会一直被 Docker 保护。这里用 Mongo 的 ``last_active_at``（touch
+        心跳会更新）判断，超过 idle_timeout 且当前进程没有 lease 才回收。
+        """
+        cache_list = getattr(self._cache, "list_all", None)
+        if not callable(cache_list):
+            return 0
+        docs = cache_list()
+        if not docs:
+            return 0
+
+        with self._lock:
+            known = set(self._entries)
+            active = {
+                entry.user_id
+                for entry in self._entries.values()
+                if entry.user_id and entry.active_runs > 0
+            }
+
+        now = datetime.now()
+        to_remove: list[tuple[str, str]] = []
+        try:
+            import docker
+
+            client = docker.from_env(timeout=5)
+        except Exception as exc:
+            sandbox_logger.warning(f"Skip cached container cleanup, Docker unavailable: {exc}")
+            return 0
+
+        try:
+            for doc in docs:
+                name = str(doc.get("container_name") or "")
+                user_id = str(doc.get("user_id") or "")
+                if not name or not user_id or name in known or user_id in active:
+                    continue
+                raw = doc.get("last_active_at")
+                if not raw:
+                    continue
+                try:
+                    last_active = datetime.fromisoformat(str(raw))
+                except ValueError:
+                    continue
+                if last_active.tzinfo is not None:
+                    last_active = last_active.astimezone().replace(tzinfo=None)
+                if now - last_active <= self._idle_timeout:
+                    continue
+
+                removed = False
+                try:
+                    container = client.containers.get(name)
+                    if container.status == "running":
+                        container.remove(force=True)
+                    removed = True
+                    sandbox_logger.info(
+                        f"Removed orphan cached sandbox: {name} (user={user_id})"
+                    )
+                except docker.errors.NotFound:
+                    # 容器已不存在，清掉死映射。
+                    removed = True
+                except Exception as exc:
+                    sandbox_logger.warning(
+                        f"Failed to remove orphan cached sandbox {name}: {exc}"
+                    )
+                if not removed:
+                    continue
+                delete_if_current = getattr(self._cache, "delete_if_current", None)
+                if callable(delete_if_current):
+                    delete_if_current(user_id, name)
+                to_remove.append((user_id, name))
+        finally:
+            client.close()
+
+        return len(to_remove)
 
     def health_check_all(self) -> None:
         """检查所有沙箱健康状态，故障的在锁外重建。"""

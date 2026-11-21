@@ -128,15 +128,19 @@ def test_resolve_relative_under_rejects_symlink_escape(tmp_path):
 
 
 def _patch_download_dir(monkeypatch, tmp_path):
-    """把工具的 DOWNLOAD_DIR 指向临时目录，返回 (模块, 目录)。"""
+    """把工具的 DOWNLOAD_DIR 指向临时目录，返回 (模块, 用户下载目录)。"""
+    from erpflow.backends.user_data import user_data_dir_name
     from erpflow.tools import download_sandbox_file as module
 
     download_dir = tmp_path / "download"
     download_dir.mkdir()
+    user_dir = download_dir / user_data_dir_name("default_user")
+    user_dir.mkdir()
     monkeypatch.setattr(module, "DOWNLOAD_DIR", download_dir)
+    monkeypatch.setattr(module, "get_current_user_id", lambda: "default_user")
     # 模拟沙箱不可用
     monkeypatch.setattr(module, "_get_docker_container", lambda remote_path="": (None, None))
-    return module, download_dir
+    return module, user_dir
 
 
 def test_no_local_fallback_when_disabled(monkeypatch, tmp_path):

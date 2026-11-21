@@ -22,8 +22,10 @@ from urllib.parse import quote
 from langchain_core.tools import tool
 
 from ..backends.sandbox_holder import get_sandbox
+from ..backends.user_data import user_data_dir_name
 from ..config import DOWNLOAD_DIR, SANDBOX_OUTPUTS_DIR
 from ..log_utils import agent_logger
+from ..runtime_context import get_current_user_id
 from .path_safety import UnsafePathError, resolve_under
 
 # 沙箱内输出目录
@@ -218,8 +220,10 @@ def _generate_text(title: str, content: str, filename: str) -> str:
 def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_name: str) -> str:
     """核心写入逻辑：优先写入沙箱，回退到本地"""
     # 再校验一次带扩展名的最终文件名，并用解析后的名字拼两条路径。
+    user_id = get_current_user_id() or "default_user"
+    user_download_dir = LOCAL_DOWNLOAD_DIR / user_data_dir_name(user_id)
     try:
-        file_path = resolve_under(LOCAL_DOWNLOAD_DIR, filename)
+        file_path = resolve_under(user_download_dir, filename)
     except UnsafePathError as exc:
         return f"文件名非法: {exc}"
     safe_name = file_path.name
@@ -250,10 +254,13 @@ def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_n
             agent_logger.warning(f"Sandbox write failed ({e}), falling back to local")
 
     # 回退：写入本地
-    LOCAL_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    user_download_dir.mkdir(parents=True, exist_ok=True)
     file_path.write_text(content, encoding="utf-8")
     file_size = file_path.stat().st_size
-    download_url = f"http://localhost:8000/api/download/{quote(file_path.name)}"
+    download_url = (
+        f"/api/download/{quote(user_data_dir_name(user_id), safe='')}/"
+        f"{quote(file_path.name)}"
+    )
 
     agent_logger.info(f"Document generated locally: {file_path.name} ({file_size} bytes)")
     return (
@@ -262,7 +269,6 @@ def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_n
         f"格式: {format_name}\n"
         f"文件大小: {file_size / 1024:.1f} KB\n"
         f"下载链接: [下载 {file_path.name}]({download_url})\n"
-        f"本地路径: {file_path}\n"
     )
 
 

@@ -87,6 +87,9 @@ SANDBOX_MAX_UPLOAD_MB = _sandbox_get(
 SANDBOX_MAX_USER_UPLOAD_MB = _sandbox_get(
     "", "max_user_upload_mb", "SANDBOX_MAX_USER_UPLOAD_MB", 200, _to_int
 )
+SANDBOX_MAX_DOWNLOAD_MB = _sandbox_get(
+    "", "max_download_mb", "SANDBOX_MAX_DOWNLOAD_MB", 50, _to_int
+)
 SANDBOX_ALLOW_PRIVATE_WEB = _sandbox_get(
     "", "allow_private_web", "SANDBOX_ALLOW_PRIVATE_WEB", False, _to_bool
 )
@@ -125,7 +128,7 @@ SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS = _sandbox_get(
 # 运行租约最长存活时间：HITL/客户端断流可能让 after_agent 不执行，
 # 超过该时间仍未释放的 active_runs 视为孤儿，允许空闲回收。
 SANDBOX_LEASE_TIMEOUT_MINUTES = _sandbox_get(
-    "", "lease_timeout_minutes", "SANDBOX_LEASE_TIMEOUT_MINUTES", 120, _to_int
+    "", "lease_timeout_minutes", "SANDBOX_LEASE_TIMEOUT_MINUTES", 15, _to_int
 )
 # 仅本地开发：沙箱不可用时允许从宿主机 DOWNLOAD_DIR 读取文件。
 # 生产必须保持 false，避免把服务器文件系统暴露给模型。
@@ -170,6 +173,7 @@ class SandboxSettings(BaseModel):
     user_data_mounts: bool = SANDBOX_USER_DATA_MOUNTS
     max_upload_mb: int = SANDBOX_MAX_UPLOAD_MB
     max_user_upload_mb: int = SANDBOX_MAX_USER_UPLOAD_MB
+    max_download_mb: int = SANDBOX_MAX_DOWNLOAD_MB
     allow_private_web: bool = SANDBOX_ALLOW_PRIVATE_WEB
     max_fetch_mb: int = SANDBOX_MAX_FETCH_MB
     max_archive_mb: int = SANDBOX_MAX_ARCHIVE_MB

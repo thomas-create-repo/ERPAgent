@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from erpflow.backends.sandbox_cache import SandboxCacheUnavailable
 from erpflow.backends.sandbox_entry import SandboxEntry, SandboxState
 from erpflow.backends.sandbox_manager import SandboxManager
 
@@ -26,9 +27,19 @@ class FakeSandbox:
 class FakeCache:
     def __init__(self):
         self.deleted: list[str] = []
+        self.delete_if_current_calls: list[tuple[str, str]] = []
 
     def delete(self, user_id: str) -> None:
         self.deleted.append(user_id)
+
+    def delete_if_current(self, user_id: str, container_name: str) -> None:
+        self.deleted.append(user_id)
+        self.delete_if_current_calls.append((user_id, container_name))
+
+
+class UnavailableCache(FakeCache):
+    def find_strict(self, user_id: str):
+        raise SandboxCacheUnavailable("mongo down")
 
 
 def _manager(cache=None):
@@ -83,6 +94,19 @@ def test_acquire_and_release_lease_roundtrip():
     # 不存在的用户不会把计数变负。
     manager.release_lease("missing")
     assert entry.active_runs == 0
+
+
+def test_refresh_lease_updates_timestamp_without_changing_depth():
+    manager = _manager()
+    entry = _entry(manager, "alice", age_minutes=0)
+    entry.active_runs = 1
+    entry.lease_last_updated = datetime.now() - timedelta(minutes=20)
+
+    manager.refresh_lease("alice")
+
+    assert entry.active_runs == 1
+    assert entry.lease_last_updated is not None
+    assert datetime.now() - entry.lease_last_updated < timedelta(minutes=1)
 
 
 def test_cleanup_reclaims_stale_lease():
@@ -150,3 +174,24 @@ def test_active_user_ids_only_returns_leased_users():
     busy.lease_last_updated = datetime.now()
 
     assert manager.active_user_ids() == {"busy"}
+
+
+def test_cache_unavailable_refuses_to_create_duplicate_sandbox():
+    manager = _manager(cache=UnavailableCache())
+
+    with pytest.raises(RuntimeError, match="cache unavailable"):
+        manager.get_sandbox("alice")
+
+    assert manager._entries == {}
+    assert manager._user_map == {}
+
+
+def test_cleanup_deletes_cache_only_for_the_old_container():
+    manager = _manager()
+    entry = _entry(manager, "old", age_minutes=60)
+
+    manager.cleanup_idle_sandboxes()
+
+    assert manager._cache.delete_if_current_calls == [
+        ("old", entry.container_name)
+    ]

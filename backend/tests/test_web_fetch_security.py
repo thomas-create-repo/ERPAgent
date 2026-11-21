@@ -246,3 +246,28 @@ def test_skill_dependency_status_surfaces_pip_failure():
     assert status.startswith("failed:")
     assert "No matching distribution" in status
     assert "\n" not in status
+
+
+def test_pinned_dns_resolution_rejects_private_ip(monkeypatch):
+    """connect 阶段固定解析：即使校验后被 rebinding 到私网，也不能连接。"""
+    import httpcore
+
+    def fake_getaddrinfo(host, port, type=None):
+        return [
+            (2, 1, 6, "", ("127.0.0.1", port)),
+            (2, 1, 6, "", ("10.0.0.2", port)),
+        ]
+
+    monkeypatch.setattr(wf.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(wf, "SANDBOX_ALLOW_PRIVATE_WEB", False)
+
+    with pytest.raises(httpcore.ConnectError):
+        wf._resolve_safe_ip("public.example", 443)
+
+
+def test_pinned_dns_resolution_returns_public_ip(monkeypatch):
+    def fake_getaddrinfo(host, port, type=None):
+        return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(wf.socket, "getaddrinfo", fake_getaddrinfo)
+    assert wf._resolve_safe_ip("public.example", 443) == "93.184.216.34"

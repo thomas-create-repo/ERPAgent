@@ -113,7 +113,7 @@ ERP 后端 (:8081)
 | GET | `/api/history?user_id=` | 会话列表 |
 | GET | `/api/history/{thread_id}/messages` | 会话消息 |
 | DELETE | `/api/history/{thread_id}` | 删除会话（硬删除） |
-| GET | `/api/download/{filename}` | 下载生成的文档/图表 |
+| GET | `/api/download/{user_key}/{filename}` | 用户级回退下载生成的文档/图表 |
 | POST | `/api/uploads` | 上传文件到当前用户的 `user-data/uploads`（form：`user_id` + `files`） |
 | GET | `/api/uploads?user_id=` | 列出当前用户的上传文件 |
 | DELETE | `/api/uploads/{filename}?user_id=` | 删除上传文件 |

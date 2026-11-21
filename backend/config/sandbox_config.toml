@@ -27,6 +27,7 @@ user_data_mounts = true
 # 上传大小上限（MB）与 user-data 清理策略。
 max_upload_mb = 25
 max_user_upload_mb = 200
+max_download_mb = 50
 
 # web_fetch / install_skill 网络安全与下载限制
 allow_private_web = false   # 默认拒绝 loopback/私网/链路本地地址
@@ -56,7 +57,7 @@ health_check_interval_seconds = 30
 
 # 运行租约最长存活时间（分钟）。HITL/客户端断流可能让 after_agent 不执行；
 # 超过该时间仍未释放的 active_runs 视为孤儿，允许空闲回收。
-lease_timeout_minutes = 120
+lease_timeout_minutes = 15
 
 [sandbox.container]
 # 容器安全防护默认值（SandboxConfig 的默认值）

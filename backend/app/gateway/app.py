@@ -9,6 +9,7 @@ FastAPI Gateway 装配入口
 """
 from contextlib import asynccontextmanager
 from mimetypes import guess_type
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException
@@ -78,13 +79,19 @@ def create_app() -> FastAPI:
             encoded_name = quote(display_name)
         except Exception:
             encoded_name = display_name
+        headers = {
+            "Content-Disposition": f"{disposition}; filename*=utf-8''{encoded_name}",
+            "X-Content-Type-Options": "nosniff",
+        }
+        # HTML 即使 inline 也必须处于不透明源：直接打开 artifact URL 时
+        # 不能让生成的脚本拿到本站 cookie/storage。前端 /view 的 iframe
+        # 已有 sandbox，这里补一层顶层的 CSP sandbox。
+        if media_type in {"text/html", "image/svg+xml"}:
+            headers["Content-Security-Policy"] = "sandbox allow-scripts"
         return FileResponse(
             path=str(file_path),
             media_type=media_type,
-            headers={
-                "Content-Disposition": f"{disposition}; filename*=utf-8''{encoded_name}",
-                "X-Content-Type-Options": "nosniff",
-            },
+            headers=headers,
         )
 
     @app.get("/api/artifacts/{user_id}/{file_path:path}")
@@ -102,11 +109,17 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="文件不存在")
         return _file_response(resolved, resolved.name, force_download=download)
 
-    @app.get("/api/download/{filename}")
-    async def download_file(filename: str, download: bool = False):
-        """兼容旧链接：提供 backend/download 下的生成文件。"""
+    @app.get("/api/download/{user_key}/{filename}")
+    async def download_file(user_key: str, filename: str, download: bool = False):
+        """用户级回退下载：只允许访问 backend/download/<user_key>/。"""
+        if (
+            not user_key
+            or user_key in {".", ".."}
+            or Path(user_key).name != user_key
+        ):
+            raise HTTPException(status_code=400, detail="用户目录非法")
         try:
-            file_path = resolve_under(DOWNLOAD_DIR, filename)
+            file_path = resolve_under(DOWNLOAD_DIR / user_key, filename)
         except UnsafePathError as exc:
             raise HTTPException(status_code=400, detail=f"文件名非法: {exc}") from exc
         if not file_path.exists() or not file_path.is_file():

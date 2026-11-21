@@ -25,6 +25,7 @@ def _loop(stop_event: threading.Event) -> None:
     while not stop_event.is_set():
         try:
             sandbox_manager.cleanup_idle_sandboxes()
+            sandbox_manager.cleanup_orphan_cached_containers()
             sandbox_manager.ensure_warm_pool()
 
             now = time.monotonic()

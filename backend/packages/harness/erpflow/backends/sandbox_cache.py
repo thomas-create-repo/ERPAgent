@@ -7,6 +7,7 @@
 共享长连接反而要在进程关停时处理更多生命周期问题。
 """
 import threading
+from datetime import datetime
 
 from ..config import MONGODB_DB_NAME, MONGODB_SELECTION_TIMEOUT_MS, MONGODB_URI
 from ..log_utils import sandbox_logger
@@ -15,6 +16,10 @@ from ..log_utils import sandbox_logger
 MONGO_SELECTION_TIMEOUT_MS = MONGODB_SELECTION_TIMEOUT_MS
 
 COLLECTION_NAME = "sandbox_cache"
+
+
+class SandboxCacheUnavailable(RuntimeError):
+    """Mongo 暂时不可用；调用方必须与“确实没有缓存”区分开。"""
 
 
 class SandboxCache:
@@ -73,8 +78,11 @@ class SandboxCache:
             sandbox_logger.warning(f"Failed to persist sandbox cache: {exc}")
             return False
 
-    def find(self, user_id: str) -> dict | None:
-        """查询用户的映射；读不到返回 None（调用方会退回预热池/新建）。"""
+    def find_strict(self, user_id: str) -> dict | None:
+        """查询用户映射；Mongo 异常时抛 SandboxCacheUnavailable。
+
+        与 ``find`` 不同，调用方不会把它误当成“没有缓存”而创建第二个容器。
+        """
         try:
             client, collection = self._connect()
             try:
@@ -83,6 +91,13 @@ class SandboxCache:
                 client.close()
         except Exception as exc:
             sandbox_logger.warning(f"Failed to read sandbox cache: {exc}")
+            raise SandboxCacheUnavailable(str(exc)) from exc
+
+    def find(self, user_id: str) -> dict | None:
+        """兼容接口：读不到或 Mongo 不可用时返回 None。"""
+        try:
+            return self.find_strict(user_id)
+        except SandboxCacheUnavailable:
             return None
 
     def delete(self, user_id: str) -> None:
@@ -91,6 +106,45 @@ class SandboxCache:
             client, collection = self._connect()
             try:
                 collection.delete_one({"user_id": user_id})
+            finally:
+                client.close()
+        except Exception as exc:
+            sandbox_logger.warning(f"Failed to cleanup MongoDB cache: {exc}")
+
+    def touch(self, user_id: str, container_name: str) -> None:
+        """跨进程记录容器最近使用时间，供 cached 容器回收判断。"""
+        try:
+            client, collection = self._connect()
+            try:
+                collection.update_one(
+                    {"user_id": user_id, "container_name": container_name},
+                    {"$set": {"last_active_at": datetime.now().isoformat()}},
+                )
+            finally:
+                client.close()
+        except Exception as exc:
+            sandbox_logger.warning(f"Failed to touch sandbox cache: {exc}")
+
+    def list_all(self) -> list[dict] | None:
+        """读取全部缓存；Mongo 异常返回 None（清理方必须放弃）。"""
+        try:
+            client, collection = self._connect()
+            try:
+                return list(collection.find({}))
+            finally:
+                client.close()
+        except Exception as exc:
+            sandbox_logger.warning(f"Skip cached container cleanup, cache unreadable: {exc}")
+            return None
+
+    def delete_if_current(self, user_id: str, container_name: str) -> None:
+        """只删除仍指向旧容器的映射，避免清掉并发创建的新容器缓存。"""
+        try:
+            client, collection = self._connect()
+            try:
+                collection.delete_one(
+                    {"user_id": user_id, "container_name": container_name}
+                )
             finally:
                 client.close()
         except Exception as exc:

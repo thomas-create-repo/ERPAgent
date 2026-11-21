@@ -319,7 +319,7 @@ class CustomOpenSandbox(BaseSandbox):
 
     def pip_install(self, package: str) -> str:
         """安装 Python 包"""
-        resp = self.execute(f"pip install {package} -q", timeout=120)
+        resp = self.execute(f"pip install {shlex.quote(package)} -q", timeout=120)
         if resp.exit_code != 0:
             return f"pip install failed: {resp.output}"
         return f"OK: installed {package}"

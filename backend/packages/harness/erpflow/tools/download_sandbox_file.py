@@ -6,7 +6,7 @@
 ``/api/artifacts/<user>/...``，不再复制文件。
 
 兼容路径：outputs 之外的临时文件（如 workspace）仍通过 Docker SDK 读取，
-复制到 ``backend/download`` 后由旧 ``/api/download`` 路由提供。
+复制到 ``backend/download/<user_key>/`` 后由用户级 ``/api/download`` 路由提供。
 
 支持的文件类型：
 - 图表 PNG/JPG（generate_chart 生成）
@@ -21,9 +21,11 @@ from urllib.parse import quote
 from langchain_core.tools import tool
 
 from ..backends.artifact_store import artifact_store, output_relative_path
+from ..backends.user_data import user_data_dir_name
 from ..config import (
     DOWNLOAD_DIR,
     SANDBOX_ALLOW_LOCAL_FALLBACK,
+    SANDBOX_MAX_DOWNLOAD_MB,
     SANDBOX_USER_DATA_MOUNTS,
     SANDBOX_WORK_DIR,
 )
@@ -32,6 +34,7 @@ from ..runtime_context import get_current_user_id
 from .path_safety import UnsafePathError, resolve_under
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
+MAX_DOWNLOAD_BYTES = SANDBOX_MAX_DOWNLOAD_MB * 1024 * 1024
 
 
 def _is_image(filename: str) -> bool:
@@ -45,7 +48,6 @@ def _build_result_message(
     *,
     sandbox: bool,
     remote_path: str | None = None,
-    local_path=None,
 ) -> str:
     """构造返回给模型的文案。
 
@@ -67,8 +69,6 @@ def _build_result_message(
     if remote_path is not None:
         # 仅供调试/定位，明确标注不要展示给用户
         lines.append(f"(沙箱内部路径 {remote_path}，仅供工具定位，不要展示给用户)")
-    if local_path is not None:
-        lines.append(f"(本地路径 {local_path}，不要展示给用户)")
     if not sandbox:
         lines.append("(注: 沙箱不可用，使用本地文件)")
     return "\n".join(lines)
@@ -151,14 +151,14 @@ def _get_docker_container(remote_path: str = ""):
         return None, None
 
 
-def _resolve_local_source(remote_path: str) -> Path:
-    """把本地回退路径限制在 ``DOWNLOAD_DIR`` 内。
+def _resolve_local_source(remote_path: str, user_id: str) -> Path:
+    """把本地回退路径限制在当前用户的 ``DOWNLOAD_DIR`` 子目录内。
 
     相对路径按 ``DOWNLOAD_DIR`` 解析；绝对路径同样必须落在
     ``DOWNLOAD_DIR`` 内（``resolve()`` 展开符号链接后再比较），否则拒绝。
     这样即使本地回退被显式打开，也不会读取宿主机任意文件。
     """
-    base = DOWNLOAD_DIR.resolve()
+    base = (DOWNLOAD_DIR / user_data_dir_name(user_id)).resolve()
     if not remote_path or "\x00" in remote_path:
         raise UnsafePathError("路径不能为空或包含 NUL 字符")
     raw = Path(remote_path)
@@ -183,19 +183,25 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
         filename: 下载后的文件名（默认使用原文件名）
 
     Returns:
-        下载链接和本地路径，或错误信息
+        下载链接，或错误信息
     """
-    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    user_id = get_current_user_id() or "default_user"
+    user_download_dir = DOWNLOAD_DIR / user_data_dir_name(user_id)
+    user_download_dir.mkdir(parents=True, exist_ok=True)
 
     if not filename:
         filename = Path(remote_path).name
 
-    # 文件名来自模型/请求，必须先锁定在 DOWNLOAD_DIR 内，后续写入复用该路径。
+    # 文件名来自模型/请求，必须先锁定在当前用户的下载子目录内。
     try:
-        target = resolve_under(DOWNLOAD_DIR, filename)
+        target = resolve_under(user_download_dir, filename)
     except UnsafePathError as exc:
         return f"文件名非法: {exc}"
     filename = target.name
+    download_url = (
+        f"/api/download/{quote(user_data_dir_name(user_id), safe='')}/"
+        f"{quote(filename)}"
+    )
 
     # === 方式0：outputs 已经 bind mount 到宿主机，直接返回 artifact URL ===
     direct_artifact = _try_user_data_artifact(remote_path)
@@ -215,9 +221,16 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
                 docker_client.close()
                 return f"文件不存在于沙箱中: {remote_path}"
 
-            # 获取文件大小
+            # 获取文件大小；超过上限直接拒绝，避免 base64 一次性读入宿主内存。
             size_check = container.exec_run(["stat", "-c", "%s", remote_path])
             file_size = int(size_check.output.decode().strip()) if size_check.exit_code == 0 else 0
+            if MAX_DOWNLOAD_BYTES > 0 and file_size > MAX_DOWNLOAD_BYTES:
+                docker_client.close()
+                return (
+                    f"文件过大，拒绝下载: {remote_path} "
+                    f"({file_size / 1024 / 1024:.1f} MB > "
+                    f"{SANDBOX_MAX_DOWNLOAD_MB} MB)"
+                )
 
             # 使用 base64 读取文件（支持二进制）
             read_result = container.exec_run(
@@ -242,8 +255,6 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
 
             docker_client.close()
 
-            # 文件名可能含中文/空格，URL 里必须做百分号编码，否则浏览器无法直接打开
-            download_url = f"http://localhost:8000/api/download/{quote(filename)}"
             agent_logger.info(
                 f"File downloaded from sandbox: {remote_path} -> {target} ({len(content)} bytes)"
             )
@@ -253,7 +264,6 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
                 file_size / 1024,
                 sandbox=True,
                 remote_path=remote_path,
-                local_path=target,
             )
 
         except Exception as e:
@@ -266,18 +276,24 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
     # 默认关闭：沙箱不可用时不得把宿主机文件系统暴露给模型。
     if SANDBOX_ALLOW_LOCAL_FALLBACK:
         try:
-            source = _resolve_local_source(remote_path)
+            source = _resolve_local_source(remote_path, user_id)
         except UnsafePathError as exc:
             return f"路径非法: {exc}"
 
         if source.exists():
             if source.is_dir():
                 return f"路径是目录而非文件: {remote_path}"
+            source_size = source.stat().st_size
+            if MAX_DOWNLOAD_BYTES > 0 and source_size > MAX_DOWNLOAD_BYTES:
+                return (
+                    f"文件过大，拒绝下载: {remote_path} "
+                    f"({source_size / 1024 / 1024:.1f} MB > "
+                    f"{SANDBOX_MAX_DOWNLOAD_MB} MB)"
+                )
 
             import shutil
             shutil.copy2(source, target)
 
-            download_url = f"http://localhost:8000/api/download/{quote(filename)}"
             agent_logger.info(f"File downloaded (local fallback): {source} -> {target}")
             return _build_result_message(
                 filename,
@@ -285,7 +301,6 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
                 source.stat().st_size / 1024,
                 sandbox=False,
                 remote_path=remote_path,
-                local_path=target,
             )
 
         return (

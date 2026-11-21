@@ -221,6 +221,43 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(manager.leases, 0)
 
 
+    def test_model_exception_releases_lease(self):
+        healthy = FakeSandbox("healthy")
+        proxy = SandboxBackendProxy(healthy)
+        manager = FakeManager(healthy)
+        middleware = SandboxHealthMiddleware(
+            sandbox_manager=manager,
+            user_id="alice",
+            sandbox_backend=proxy,
+            check_interval=9999,
+        )
+        middleware.before_agent({}, None)
+        self.assertEqual(manager.leases, 1)
+
+        with self.assertRaises(RuntimeError):
+            middleware.wrap_model_call({}, lambda _request: (_ for _ in ()).throw(RuntimeError("cancel")))
+
+        self.assertEqual(manager.leases, 0)
+
+    def test_resume_before_model_reacquires_lease(self):
+        healthy = FakeSandbox("healthy")
+        proxy = SandboxBackendProxy(healthy)
+        manager = FakeManager(healthy)
+        middleware = SandboxHealthMiddleware(
+            sandbox_manager=manager,
+            user_id="alice",
+            sandbox_backend=proxy,
+            check_interval=9999,
+        )
+        middleware.before_agent({}, None)
+        middleware.after_agent({}, None)
+        self.assertEqual(manager.leases, 0)
+
+        # HITL resume 可能不经过 before_agent，模型调用前应补租约。
+        middleware.before_model({}, None)
+        self.assertEqual(manager.leases, 1)
+
+
 class SkillsLifecycleTests(unittest.TestCase):
     def test_core_skills_resync_after_proxy_generation_changes(self):
         with tempfile.TemporaryDirectory() as temp_dir:

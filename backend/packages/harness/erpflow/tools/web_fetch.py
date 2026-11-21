@@ -14,12 +14,15 @@ import base64
 import io
 import ipaddress
 import re
+import shlex
 import socket
+import ssl
 import tarfile
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlparse
 
+import httpcore
 import httpx
 import yaml
 from langchain_core.tools import tool
@@ -108,6 +111,71 @@ _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_REDIRECTS = 5
 
 
+def _resolve_safe_ip(host: str, port: int) -> str:
+    """在真正 connect 时解析一次并校验所有地址。
+
+    httpx 默认会在校验完 URL 后再次解析域名，存在 DNS rebinding 的 TOCTOU。
+    这里把解析固定到具体 IP，再交给 httpcore 连接；TLS 仍使用原始 host 做 SNI。
+    """
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise httpcore.ConnectError(f"无法解析主机名: {host}") from exc
+    if not infos:
+        raise httpcore.ConnectError(f"无法解析主机名: {host}")
+
+    candidates: list[str] = []
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if _ip_is_blocked(ip):
+            if SANDBOX_ALLOW_PRIVATE_WEB and (ip.is_private or ip.is_loopback):
+                candidates.append(str(ip))
+                continue
+            raise httpcore.ConnectError(
+                f"安全限制：禁止访问内网或保留地址 {ip}（主机 {host}）"
+            )
+        candidates.append(str(ip))
+    if not candidates:
+        raise httpcore.ConnectError(f"无法解析主机名: {host}")
+    return candidates[0]
+
+
+class _PinnedNetworkBackend(httpcore.SyncBackend):
+    """connect_tcp 使用已校验的 IP，避免 httpx 二次解析域名。"""
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        ip = _resolve_safe_ip(host, port)
+        options = list(socket_options or [])
+        source_address = None if local_address is None else (local_address, 0)
+        try:
+            sock = socket.create_connection(
+                (ip, port), timeout, source_address=source_address
+            )
+            for option in options:
+                sock.setsockopt(*option)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except (socket.timeout, OSError) as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        # 私有 API 仅用于构造 httpcore 的 NetworkStream；接口稳定，必要时可替换。
+        from httpcore._backends.sync import SyncStream
+
+        return SyncStream(sock)
+
+
+class _PinnedHTTPTransport(httpx.HTTPTransport):
+    """关闭环境代理，并把底层 DNS 解析固定到 connect 阶段。"""
+
+    def __init__(self) -> None:
+        super().__init__(trust_env=False, proxy=None)
+        # HTTPTransport 内部的 pool 不支持注入 network_backend；替换它，
+        # 让所有连接都走 _PinnedNetworkBackend。TLS SNI 仍由 httpcore 使用原 host。
+        self._pool.close()
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=ssl.create_default_context(),
+            network_backend=_PinnedNetworkBackend(),
+        )
+
+
 def _http_get_limited(
     url: str, max_bytes: int, timeout: float = 30.0
 ) -> tuple[bytes, str, str]:
@@ -123,6 +191,8 @@ def _http_get_limited(
         follow_redirects=False,
         timeout=timeout,
         headers=_FETCH_HEADERS,
+        transport=_PinnedHTTPTransport(),
+        trust_env=False,
     ) as client:
         for redirect_count in range(_MAX_REDIRECTS + 1):
             with client.stream("GET", current_url) as response:
@@ -295,8 +365,12 @@ def _extract_archive_to_memory(data: bytes, url: str, content_type: str) -> dict
                     # 先看声明大小，避免把超大成员读进内存
                     _check_member_size(info.file_size, member)
                     _check_archive_limits(len(result) + 1, total_bytes + info.file_size)
-                    # 将文件内容读入内存，存入结果字典
-                    content = zf.read(info)
+                    # 只读到剩余额度 + 1，避免伪造声明大小的压缩包把内存打满。
+                    remaining = max(0, _MAX_EXTRACTED_BYTES - total_bytes)
+                    with zf.open(info) as src:
+                        content = src.read(remaining + 1)
+                    if len(content) > remaining:
+                        _check_archive_limits(len(result) + 1, total_bytes + len(content))
                     total_bytes += len(content)
                     _check_archive_limits(len(result) + 1, total_bytes)
                     result[rel_path] = content
@@ -320,7 +394,10 @@ def _extract_archive_to_memory(data: bytes, url: str, content_type: str) -> dict
                     # 提取文件内容
                     fobj = tf.extractfile(member)
                     if fobj:
-                        content = fobj.read()
+                        remaining = max(0, _MAX_EXTRACTED_BYTES - total_bytes)
+                        content = fobj.read(remaining + 1)
+                        if len(content) > remaining:
+                            _check_archive_limits(len(result) + 1, total_bytes + len(content))
                         total_bytes += len(content)
                         _check_archive_limits(len(result) + 1, total_bytes)
                         result[rel_path] = content
@@ -385,12 +462,13 @@ def _validate_skill_in_sandbox(sandbox, skill_name: str, sandbox_skill_dir: str)
     返回: (是否通过, 错误信息, 文件列表)
     """
     # 1. 检查 SKILL.md 是否存在
-    has_sk = sandbox.execute(f"test -f '{sandbox_skill_dir}/SKILL.md' && echo YES || echo NO")
+    skill_md = shlex.quote(f"{sandbox_skill_dir}/SKILL.md")
+    has_sk = sandbox.execute(f"test -f {skill_md} && echo YES || echo NO")
     if has_sk.exit_code != 0 or "YES" not in has_sk.output:
         return False, "SKILL.md 未找到，技能格式无效", []
 
     # 2. 读取完整内容
-    read_sk = sandbox.execute(f"cat '{sandbox_skill_dir}/SKILL.md'")
+    read_sk = sandbox.execute(f"cat {skill_md}")
     if read_sk.exit_code != 0:
         return False, "无法读取 SKILL.md", []
 
@@ -436,13 +514,13 @@ def _validate_skill_in_sandbox(sandbox, skill_name: str, sandbox_skill_dir: str)
 
     # 5. 安全扫描：检查 Python 文件中的危险模式（方案二部分）
     py_files_result = sandbox.execute(
-        f"find '{sandbox_skill_dir}' -name '*.py' -type f 2>/dev/null"
+        f"find {shlex.quote(sandbox_skill_dir)} -name '*.py' -type f 2>/dev/null"
     )
     if py_files_result.exit_code == 0 and py_files_result.output.strip():
         for py_file in py_files_result.output.strip().split('\n'):
             if not py_file.strip():
                 continue
-            file_content = sandbox.execute(f"cat '{py_file}'")
+            file_content = sandbox.execute(f"cat {shlex.quote(py_file)}")
             if file_content.exit_code != 0:
                 continue
             warnings = _scan_python_file(file_content.output, py_file)
@@ -451,7 +529,7 @@ def _validate_skill_in_sandbox(sandbox, skill_name: str, sandbox_skill_dir: str)
                     agent_logger.warning(f"Security risk in skill: {w}")
 
     # 6. 路径穿越攻击检测 & 文件大小检查
-    ls_result = sandbox.execute(f"find '{sandbox_skill_dir}' -type f | sort")
+    ls_result = sandbox.execute(f"find {shlex.quote(sandbox_skill_dir)} -type f | sort")
     files = []
     if ls_result.exit_code == 0:
         for f in ls_result.output.strip().split('\n'):
@@ -465,7 +543,7 @@ def _validate_skill_in_sandbox(sandbox, skill_name: str, sandbox_skill_dir: str)
     # 7. 文件大小检查（DoS 防护）
     for f in files:
         size_check = sandbox.execute(
-            f"stat -c%s '{f}' 2>/dev/null || stat -f%z '{f}' 2>/dev/null"
+            f"stat -c%s {shlex.quote(f)} 2>/dev/null || stat -f%z {shlex.quote(f)} 2>/dev/null"
         )
         if size_check.exit_code == 0 and size_check.output.strip():
             try:

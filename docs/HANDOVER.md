@@ -59,7 +59,7 @@ cd frontend && npm run build
 网关文件服务：
 
 - `/api/artifacts/{user_id}/{path}`：用户 outputs / charts / 文档
-- `/api/download/{filename}`：兼容旧下载目录
+- `/api/download/{user_key}/{filename}`：用户级本地回退下载目录
 - 默认文本/图片/PDF 为 `inline`；`?download=1` 时强制 `attachment`
 
 ---
