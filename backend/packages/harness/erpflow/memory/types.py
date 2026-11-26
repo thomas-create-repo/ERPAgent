@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 SEMANTIC = "semantic"      # 语义记忆：稳定事实（偏好、画像、领域知识）
@@ -27,19 +27,29 @@ WARM = "warm"
 COLD = "cold"
 
 
+def utcnow() -> datetime:
+    """Naive UTC, used everywhere so PG timestamptz and local tests agree."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 def now_iso() -> str:
     # 用微秒而不是秒：同一秒内连续写入多条记忆时，秒级时间戳会产生并列，
     # 让"保留最新的 N 条"这类排序逻辑变得不确定。
-    return datetime.now().isoformat(timespec="microseconds")
+    return utcnow().isoformat(timespec="microseconds")
 
 
 def _parse_iso(text: str) -> datetime | None:
     if not text:
         return None
     try:
-        return datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except (TypeError, ValueError):
         return None
+    # PostgreSQL returns timezone-aware timestamptz values; the rest of the
+    # module compares against naive UTC. Normalize instead of mixing the two.
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
 
 
 def new_id(prefix: str = "mem") -> str:
@@ -55,11 +65,17 @@ class MemoryItem:
     content: str
     summary: str = ""
     key: str = ""                       # 语义记忆的冲突键（如 preferred_chart_type）
+    subject: str = ""                    # 这条记忆关于谁/什么（供应商、零件、用户…）
+    category: str = ""                   # preference/knowledge/context/behavior/goal/...
     tags: list[str] = field(default_factory=list)
     entities: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
     confidence: float = 0.6
     evidence: str = ""
+    pinned: bool = False                 # 画像/用户显式规则：不参与自动淘汰
+
+    # 由 repository 在写入时用 jieba 生成；Postgres 用它生成 tsvector
+    search_terms: str = ""
 
     valid_from: str = ""
     invalidated_at: str | None = None
@@ -95,11 +111,15 @@ class MemoryItem:
             "content": self.content,
             "summary": self.summary,
             "key": self.key,
+            "subject": self.subject,
+            "category": self.category,
             "tags": list(self.tags),
             "entities": list(self.entities),
             "source": dict(self.source),
             "confidence": self.confidence,
             "evidence": self.evidence,
+            "pinned": self.pinned,
+            "search_terms": self.search_terms,
             "valid_from": self.valid_from,
             "invalidated_at": self.invalidated_at,
             "supersedes": self.supersedes,
@@ -139,11 +159,15 @@ class MemoryItem:
             content=content,
             summary=str(data.get("summary") or ""),
             key=str(data.get("key") or ""),
+            subject=str(data.get("subject") or ""),
+            category=str(data.get("category") or ""),
             tags=[str(t) for t in (data.get("tags") or []) if t],
             entities=[str(e) for e in (data.get("entities") or []) if e],
             source=data.get("source") if isinstance(data.get("source"), dict) else {},
             confidence=confidence,
             evidence=str(data.get("evidence") or ""),
+            pinned=bool(data.get("pinned", False)),
+            search_terms=str(data.get("search_terms") or ""),
             valid_from=str(data.get("valid_from") or ""),
             invalidated_at=(
                 str(data["invalidated_at"]) if data.get("invalidated_at") else None
@@ -180,7 +204,7 @@ class MemoryItem:
         created = _parse_iso(self.created_at)
         if created is None:
             return False
-        return (now or datetime.now()) > created + timedelta(days=self.ttl_days)
+        return (now or utcnow()) > created + timedelta(days=self.ttl_days)
 
     def is_valid(self, now: datetime | None = None) -> bool:
         return not self.is_invalidated() and not self.is_expired(now)
@@ -189,7 +213,7 @@ class MemoryItem:
         created = _parse_iso(self.created_at)
         if created is None:
             return 0.0
-        return max(0.0, ((now or datetime.now()) - created).total_seconds() / 86400.0)
+        return max(0.0, ((now or utcnow()) - created).total_seconds() / 86400.0)
 
     def tier(self, warm_episode_days: int = 7, now: datetime | None = None) -> str:
         """判断当前应处在哪一层。
@@ -208,7 +232,10 @@ class MemoryItem:
         return COLD
 
     def searchable_text(self) -> str:
-        parts = [self.summary, self.content, " ".join(self.tags), " ".join(self.entities)]
+        parts = [
+            self.subject, self.category, self.summary, self.content,
+            " ".join(self.tags), " ".join(self.entities),
+        ]
         return " ".join(p for p in parts if p)
 
     def touch(self) -> None:

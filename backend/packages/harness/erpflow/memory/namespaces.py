@@ -8,9 +8,8 @@
     ("memories", "org", "policies")        组织级只读策略
 
 ``("user-preferences", <user_id>)`` 这个旧命名空间**保留**，但语义变了：
-它不再是"长期记忆本体"，而是 WARM 层的一份**投影/缓存**（只放偏好字典），
-供 ``precompute_agent_context`` 直接塞进 system_prompt。真正的记忆本体在
-``memories`` 下，投影由 ``MemoryKeeper`` 单向同步，不反向写回。
+它不再是"长期记忆本体"，而是 WARM 层的一份**投影/缓存**（只放偏好字典）。
+真正的记忆本体在 ``memories`` 下，投影由 ``MemoryKeeper`` 单向同步，不反向写回。
 
 这样既做了命名空间规范化，又不会破坏已有的读取链路。
 """

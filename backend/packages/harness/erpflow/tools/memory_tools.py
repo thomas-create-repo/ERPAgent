@@ -11,7 +11,11 @@ from langchain_core.tools import tool
 from ..memory.config import DEFAULT_MEMORY_CONFIG
 from ..memory.keeper import MemoryKeeper
 from ..memory.types import EPISODIC, PROCEDURAL, SEMANTIC
-from ..runtime_context import get_current_store, get_current_user_id
+from ..runtime_context import (
+    get_current_memory_store,
+    get_current_store,
+    get_current_user_id,
+)
 
 
 @tool
@@ -30,7 +34,7 @@ def read_memory(query: str, limit: int = 5) -> str:
     Returns:
         命中的历史记忆列表（含类型、日期、相关度），没有命中会明确说明。
     """
-    store = get_current_store()
+    store = get_current_memory_store() or get_current_store()
     if store is None:
         return "当前没有可用的持久化 Store，无法检索历史记忆。"
 
@@ -57,7 +61,7 @@ def remember(content: str, key: str = "", memory_type: str = "semantic") -> str:
     Returns:
         写入结果说明。
     """
-    store = get_current_store()
+    store = get_current_memory_store() or get_current_store()
     if store is None:
         return "当前没有可用的持久化 Store，无法写入记忆。"
 
@@ -76,12 +80,14 @@ def remember(content: str, key: str = "", memory_type: str = "semantic") -> str:
         keeper = MemoryKeeper(store, user_id, DEFAULT_MEMORY_CONFIG)
         if normalized == PROCEDURAL:
             item = keeper.upsert_procedural(
-                key=key or content[:40], content=content, confidence=0.9
+                key=key or content[:40], content=content, confidence=0.9,
+                pinned=True,
             )
         else:
             item = keeper.upsert_semantic(
                 key=key or content[:40], content=content, confidence=0.9,
                 evidence="用户显式要求记住",
+                subject="用户", category="preference", pinned=True,
             )
         if item is None:
             return "记忆写入失败。"

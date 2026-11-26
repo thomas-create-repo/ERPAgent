@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -29,6 +30,7 @@ from .types import (
     MemoryItem,
     new_id,
     now_iso,
+    utcnow,
 )
 
 if TYPE_CHECKING:
@@ -206,6 +208,10 @@ class MemoryKeeper:
         confidence: float = 0.7,
         evidence: str = "",
         source: dict | None = None,
+        subject: str = "",
+        category: str = "preference",
+        pinned: bool = False,
+        ttl_days: int | None = None,
     ) -> MemoryItem | None:
         """写入一条语义记忆。
 
@@ -215,10 +221,34 @@ class MemoryKeeper:
         if not self.available or not key:
             return None
 
+        atomic = getattr(self._store, "upsert_semantic_atomic", None)
+        if callable(atomic):
+            item_id = atomic(
+                self.user_id,
+                key,
+                content,
+                new_id=new_id("sem"),
+                summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
+                confidence=confidence,
+                evidence=evidence,
+                source=source or {},
+                subject=subject,
+                category=category or "preference",
+                pinned=pinned,
+                ttl_days=(
+                    ttl_days if ttl_days is not None
+                    else self.config.semantic_ttl_days
+                ),
+            )
+            return self.get(SEMANTIC, item_id) if item_id else None
+
         current = self.active_semantic(key)
         if current is not None and current.content == content:
             current.touch()
             current.ttl_days = self.config.semantic_ttl_days
+            current.subject = subject or current.subject
+            current.category = category or current.category
+            current.pinned = pinned or current.pinned
             return self.put(current)
 
         replacement = MemoryItem(
@@ -227,11 +257,17 @@ class MemoryKeeper:
             content=content,
             summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
             key=key,
-            tags=["preference", key],
+            subject=subject,
+            category=category or "preference",
+            tags=[category or "preference", key],
             source=source or {},
             confidence=confidence,
             evidence=evidence,
-            ttl_days=self.config.semantic_ttl_days,
+            pinned=pinned,
+            ttl_days=(
+                ttl_days if ttl_days is not None
+                else self.config.semantic_ttl_days
+            ),
         )
         if current is not None:
             current.invalidate(by=replacement.id)
@@ -269,17 +305,19 @@ class MemoryKeeper:
         tags: Sequence[str] | None = None,
         tools: Sequence[str] | None = None,
         source: dict | None = None,
+        episode_id: str = "",
     ) -> MemoryItem | None:
         if not self.available or not thread_id:
             return None
 
-        item_id = f"ep_{thread_id}"
+        item_id = episode_id or f"ep_{thread_id}"
         existing = self.get(EPISODIC, item_id)
         ttl = self.config.episode_ttl_days
 
         if existing is not None:
             existing.summary = summary or existing.summary
             existing.content = summary or existing.content
+            existing.subject = goal or existing.subject
             existing.tags = sorted(set(list(existing.tags) + list(tags or [])))
             existing.source = source or existing.source
             existing.ttl_days = ttl
@@ -291,6 +329,8 @@ class MemoryKeeper:
             content=summary or goal or "（无摘要）",
             summary=_clip(summary or goal, self.config.episode_summary_chars),
             key=thread_id,
+            subject=_clip(goal, 80),
+            category="episode",
             tags=sorted(set(["episode", task_type] + list(tags or []))),
             source=source or {},
             confidence=0.8,
@@ -301,7 +341,7 @@ class MemoryKeeper:
     def recent_episodes(self, days: int | None = None,
                         now: datetime | None = None) -> list[MemoryItem]:
         limit_days = self.config.warm_episode_days if days is None else days
-        now_dt = now or datetime.now()
+        now_dt = now or utcnow()
         items = [
             i for i in self.list_items(EPISODIC)
             if i.is_valid(now_dt) and i.age_days(now_dt) <= limit_days
@@ -323,6 +363,8 @@ class MemoryKeeper:
         tags: Sequence[str] | None = None,
         confidence: float = 0.6,
         source: dict | None = None,
+        subject: str = "",
+        pinned: bool = False,
     ) -> MemoryItem | None:
         if not self.available or not key:
             return None
@@ -331,12 +373,16 @@ class MemoryKeeper:
         if existing is not None:
             if existing.content == content:
                 existing.touch()
+                existing.subject = subject or existing.subject
+                existing.pinned = pinned or existing.pinned
                 return self.put(existing)
             existing.content = content
             existing.summary = summary or _clip(content, 120)
+            existing.subject = subject or existing.subject
             existing.tags = sorted(set(list(existing.tags) + list(tags or [])))
             existing.confidence = confidence
             existing.source = source or existing.source
+            existing.pinned = pinned or existing.pinned
             existing.ttl_days = self.config.procedural_ttl_days
             return self.put(existing)
 
@@ -346,9 +392,12 @@ class MemoryKeeper:
             content=content,
             summary=summary or _clip(content, 120),
             key=key,
+            subject=subject,
+            category="rule",
             tags=sorted(set(["rule"] + list(tags or []))),
             source=source or {},
             confidence=confidence,
+            pinned=pinned,
             ttl_days=self.config.procedural_ttl_days,
         )
         return self.put(item)
@@ -457,8 +506,48 @@ class MemoryKeeper:
                     confidence=0.8,
                     evidence=str(updates[field]),
                     source=source or {},
+                    subject="用户",
+                    category="preference",
+                    pinned=True,
                 )
         return merged
+
+    def build_pinned_block(
+        self, now: datetime | None = None, budget_chars: int = 1200
+    ) -> str:
+        """画像 + 稳定偏好 + 用户显式规则。永远注入，不走检索门控。"""
+        if not self.available:
+            return ""
+        items = [
+            item for item in self.list_items(SEMANTIC)
+            if item.is_valid(now)
+            and (
+                item.pinned
+                or item.key in STABLE_PREFERENCE_KEYS
+                or item.key.startswith("profile.")
+            )
+        ]
+        items.sort(key=lambda i: (not i.key.startswith("profile."), i.key))
+        lines: list[str] = []
+        used = 0
+        for item in items:
+            label = _PREFERENCE_LABELS.get(item.key, item.key)
+            line = f"- {label}：{_clip(item.content, 220)}"
+            if used + len(line) > budget_chars:
+                break
+            lines.append(line)
+            used += len(line) + 1
+        return "\n".join(lines)
+
+    def revision(self) -> int:
+        """Database-backed revision for prompt cache invalidation."""
+        fn = getattr(self._store, "revision", None)
+        if not callable(fn):
+            return 0
+        try:
+            return int(fn(self.user_id))
+        except Exception:
+            return 0
 
     def build_warm_brief(self, now: datetime | None = None) -> str:
         """生成注入 system_prompt 的 WARM 摘要（体积小、只放高信号内容）。"""
@@ -501,12 +590,35 @@ class MemoryKeeper:
         if not self.available or not query:
             return []
         wanted = set(types) if types else {SEMANTIC, EPISODIC, PROCEDURAL}
-        now_dt = now or datetime.now()
+        now_dt = now or utcnow()
 
-        candidates = [
-            item for item in self.all_items()
-            if item.type in wanted and item.is_valid(now_dt)
-        ]
+        if getattr(self._store, "supports_fts", False):
+            # PostgreSQL already narrowed the candidate set with GIN/tsquery.
+            candidates: list[MemoryItem] = []
+            seen: set[str] = set()
+            for memory_type in wanted:
+                try:
+                    raw = self._store.search(
+                        self.namespace(memory_type),
+                        query=query,
+                        limit=self.config.prefilter,
+                    )
+                except TypeError:  # older BaseStore signature
+                    raw = self._store.search(
+                        self.namespace(memory_type), limit=self.config.prefilter
+                    )
+                for entry in raw or []:
+                    value = getattr(entry, "value", None)
+                    item = MemoryItem.from_dict(value)
+                    if item is None or item.id in seen or not item.is_valid(now_dt):
+                        continue
+                    seen.add(item.id)
+                    candidates.append(item)
+        else:
+            candidates = [
+                item for item in self.all_items()
+                if item.type in wanted and item.is_valid(now_dt)
+            ]
         if not candidates:
             return []
 
@@ -515,10 +627,18 @@ class MemoryKeeper:
         hits = [(item, score) for item, score in ranked if score >= floor]
         hits = hits[: (k or self.config.retrieval_k)]
 
-        if touch:
-            for item, _ in hits:
-                item.touch()
-                self.put(item)
+        if touch and hits:
+            ids = [item.id for item, _ in hits]
+            batched_touch = getattr(self._store, "touch", None)
+            if callable(batched_touch):
+                try:
+                    batched_touch(self.user_id, ids)
+                except Exception:
+                    pass
+            else:
+                for item, _ in hits:
+                    item.touch()
+                    self.put(item)
         return hits
 
     def search_text(
@@ -540,6 +660,157 @@ class MemoryKeeper:
         return "检索到的历史记忆：\n" + "\n".join(lines)
 
     # ============================================================
+    # 整合落库（LLM 抽取的结果走这里）
+    # ============================================================
+
+    @_serialized
+    def invalidate_by_id(self, item_id: str, by: str | None = None) -> bool:
+        fn = getattr(self._store, "invalidate_by_id", None)
+        if callable(fn):
+            try:
+                return bool(fn(self.user_id, item_id, by))
+            except Exception:
+                return False
+        for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
+            item = self.get(memory_type, item_id)
+            if item is not None:
+                item.invalidate(by=by)
+                self.put(item)
+                return True
+        return False
+
+    @_serialized
+    def enforce_semantic_cap(self, now: datetime | None = None) -> int:
+        """Evict low-value facts when a user has more than max_facts."""
+        now_dt = now or utcnow()
+        protected = set(STABLE_PREFERENCE_KEYS)
+        candidates = [
+            item for item in self.list_items(SEMANTIC)
+            if item.is_valid(now_dt)
+            and not item.pinned
+            and item.key not in protected
+            and not item.key.startswith("profile.")
+        ]
+        overflow = len(candidates) - self.config.max_facts
+        if overflow <= 0:
+            return 0
+
+        def value(item: MemoryItem) -> float:
+            recency = scoring.recency_score(
+                item.age_days(now_dt), self.config.half_life_days
+            )
+            access = min(1.0, item.access_count / 10.0)
+            return 0.5 * item.confidence + 0.3 * recency + 0.2 * access
+
+        candidates.sort(key=value)
+        for item in candidates[:overflow]:
+            item.invalidate()
+            self.put(item)
+        return overflow
+
+    @_serialized
+    def apply_consolidation(
+        self,
+        payload: dict,
+        *,
+        thread_id: str = "",
+        batch_no: int = 0,
+        source: dict | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Write one LLM consolidation result through the bi-temporal model."""
+        result = {
+            "profile": 0, "facts": 0, "removed": 0,
+            "episode": None, "preferences": 0, "review": 0, "evicted": 0,
+        }
+        if not self.available or not isinstance(payload, dict):
+            return result
+
+        src = dict(source or {})
+        src.setdefault("thread_id", thread_id)
+
+        for section in (
+            "role", "business_context", "working_style", "top_of_mind"
+        ):
+            block = (payload.get("profile") or {}).get(section) or {}
+            summary = str(block.get("summary") or "").strip()
+            if not block.get("shouldUpdate", True) or not summary:
+                continue
+            if self.upsert_semantic(
+                f"profile.{section}", summary,
+                subject="用户", category="profile", pinned=True,
+                confidence=0.9, source=src,
+            ):
+                result["profile"] += 1
+
+        for fact in payload.get("facts") or []:
+            content = str((fact or {}).get("content") or "").strip()
+            if not content:
+                continue
+            subject = str(fact.get("subject") or "").strip()
+            key = str(fact.get("key") or "").strip()
+            if not key:
+                digest = hashlib.sha1(
+                    " ".join(content.lower().split()).encode("utf-8")
+                ).hexdigest()[:16]
+                key = f"fact:{digest}"
+            if self.upsert_semantic(
+                key,
+                content,
+                subject=subject,
+                category=str(fact.get("category") or "knowledge"),
+                confidence=float(fact.get("confidence") or 0.6),
+                ttl_days=fact.get("ttl_days"),
+                source=src,
+            ):
+                result["facts"] += 1
+
+        for item_id in payload.get("factsToRemove") or []:
+            if self.invalidate_by_id(str(item_id)):
+                result["removed"] += 1
+
+        review_fn = getattr(self._store, "add_review", None)
+        if callable(review_fn):
+            for fact in payload.get("review_facts") or []:
+                content = str((fact or {}).get("content") or "").strip()
+                if not content:
+                    continue
+                digest = hashlib.sha1(
+                    " ".join(content.lower().split()).encode("utf-8")
+                ).hexdigest()[:16]
+                try:
+                    review_fn(
+                        self.user_id, f"review:{digest}", "fact", fact
+                    )
+                    result["review"] += 1
+                except Exception:
+                    pass
+
+        prefs = payload.get("preferences") or {}
+        if isinstance(prefs, dict) and prefs:
+            self.merge_preferences(prefs, source=src)
+            result["preferences"] = len(prefs)
+
+        episode = payload.get("episode")
+        if thread_id and isinstance(episode, dict):
+            summary = str(episode.get("summary") or "").strip()
+            if summary:
+                item = self.archive_episode(
+                    thread_id,
+                    goal=str(episode.get("goal") or ""),
+                    summary=summary,
+                    task_type=str(episode.get("task_type") or "general"),
+                    tags=episode.get("tags"),
+                    tools=episode.get("tools"),
+                    source=src,
+                    episode_id=f"ep_{thread_id}_{batch_no}",
+                )
+                result["episode"] = item.to_dict() if item else None
+
+        result["evicted"] = self.enforce_semantic_cap(now)
+        return result
+
+    # ============================================================
     # 整合与遗忘
     # ============================================================
 
@@ -558,7 +829,7 @@ class MemoryKeeper:
                 return stats
         _LAST_SWEEP[self.user_id] = time.time()
 
-        now_dt = now or datetime.now()
+        now_dt = now or utcnow()
         deleted_semantic_keys: set[str] = set()
 
         for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
@@ -686,7 +957,7 @@ class MemoryKeeper:
     # ============================================================
 
     def stats(self, now: datetime | None = None) -> dict[str, Any]:
-        now_dt = now or datetime.now()
+        now_dt = now or utcnow()
         counts = {WARM: 0, COLD: 0}
         per_type: dict[str, int] = {}
         for item in self.all_items():

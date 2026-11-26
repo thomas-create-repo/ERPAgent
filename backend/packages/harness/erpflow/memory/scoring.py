@@ -119,13 +119,33 @@ def rank(query: str, candidates: Sequence, config=None, now: datetime | None = N
     if not candidates:
         return []
     from .config import DEFAULT_MEMORY_CONFIG
+    from .tokenize import query_terms
 
     cfg = config or DEFAULT_MEMORY_CONFIG
-    query_tokens = tokenize(query)
+    # Use jieba tokens only when the repository stored them, so BM25 reranking
+    # sees exactly the same tokens as the Postgres tsvector. FakeStore / legacy
+    # Mongo items have no search_terms, so keep the original char+bigram path.
+    has_terms = any(
+        (getattr(item, "search_terms", "") or "").strip()
+        for item in candidates
+    )
+    if has_terms:
+        try:
+            query_tokens = query_terms(query)
+        except Exception:
+            query_tokens = tokenize(query)
+    else:
+        query_tokens = tokenize(query)
     if not query_tokens:
         return []
 
-    docs = [tokenize(item.searchable_text()) for item in candidates]
+    def _doc_tokens(item) -> list[str]:
+        terms = getattr(item, "search_terms", "") or ""
+        if has_terms and terms.strip():
+            return terms.split()
+        return tokenize(item.searchable_text())
+
+    docs = [_doc_tokens(item) for item in candidates]
     raw = bm25(query_tokens, docs)
     norm = normalize(raw)
 

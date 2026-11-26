@@ -33,18 +33,22 @@ ERP 后端 (:8081)
 
 | # | 中间件 | 职责 |
 |---|---|---|
+| 0 | RuntimeBindingMiddleware | 绑定 run 级 user / store / memory_store / sandbox |
 | 1 | SandboxHealthMiddleware | 沙箱健康检查 + 自动重连 |
 | 2 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
-| 3 | ContextInjectionMiddleware | 用户上下文注入 |
-| 3.5 | WarmMemoryMiddleware | 每次模型调用前注入 WARM 摘要（≤4000 字符） |
+| 3 | MemoryRetrievalMiddleware | pinned 画像 + retrieval gate + 预算注入（≤ MEMORY_INJECTION_TOKENS） |
+| 3.5 | OrderIntakeMiddleware | 订单意图路由 + 缺字段确定性中断 |
 | 4 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
 | 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
 | 6 | ToolsSummarizationMiddleware | 工具调用摘要 |
-| 7 | MemoryUpdateMiddleware | 偏好抽取写入 |
-| 8 | MemoryConsolidationMiddleware | 情节归档 + 遗忘扫描 |
-| 9 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
-| 10 | ModelCallLimitMiddleware | 模型调用次数限制 |
-| 11 | ToolCallLimitMiddleware | 工具调用次数限制 |
+| 7 | MemoryJournalMiddleware | 轮末写 journal + 规则偏好（无 LLM） |
+| 8 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
+| 9 | ModelCallLimitMiddleware | 模型调用次数限制 |
+| 10 | ToolCallLimitMiddleware | 工具调用次数限制 |
+
+记忆整合不在请求路径上：`memory/worker.py` 的 `MemoryWorker` 轮询
+`memory_journal`（PostgreSQL `FOR UPDATE SKIP LOCKED`），每 N 轮或空闲时
+调用 `memory/consolidation.py`，再由 `MemoryKeeper` 双时态落库。
 
 ## 4. 工具
 

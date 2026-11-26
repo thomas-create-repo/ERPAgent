@@ -18,6 +18,11 @@ from .namespaces import (
     semantic_ns,
     type_ns,
 )
+from .repository import (
+    PostgresMemoryRepository,
+    get_memory_store,
+    reset_memory_store_for_tests,
+)
 from .types import (
     COLD,
     EPISODIC,
@@ -33,6 +38,9 @@ __all__ = [
     "MemoryKeeper",
     "MemoryConfig",
     "DEFAULT_MEMORY_CONFIG",
+    "PostgresMemoryRepository",
+    "get_memory_store",
+    "reset_memory_store_for_tests",
     "MemoryItem",
     "MEMORY_TYPES",
     "SEMANTIC", "EPISODIC", "PROCEDURAL",

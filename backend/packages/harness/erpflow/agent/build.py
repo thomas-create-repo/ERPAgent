@@ -26,8 +26,8 @@ from ..config import (
 )
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
-from ..memory.keeper import MemoryKeeper
 from ..memory.prompts import MAIN_SYSTEM_PROMPT, MEMORY_USAGE_PROMPT
+from ..memory.repository import get_memory_store
 from ..schema import ProcurementContext
 from .bootstrap import bootstrap_sandbox
 
@@ -36,41 +36,6 @@ if TYPE_CHECKING:
     from langgraph.store.base import BaseStore
 
 MEMORY_DIR = Path(__file__).resolve().parents[1] / "memory"
-
-
-async def precompute_agent_context(
-    user_id: str = "default_user",
-    username: str = "用户",
-    store: BaseStore | None = None,
-) -> ProcurementContext:
-    """
-    预计算 Agent 上下文
-
-    从 Store 加载用户历史偏好与 WARM 层记忆摘要，构造完整的 ProcurementContext。
-    如果 Store 不可用则使用默认值。
-    """
-    preferences = {}
-    warm_memory = ""
-
-    if store is not None:
-        # 以 MemoryKeeper 为唯一读取入口：它会把旧投影和当前有效语义记忆合并，
-        # 避免直接读 ("user-preferences", user_id) 拿到过期投影。
-        try:
-            keeper = MemoryKeeper(store, user_id, DEFAULT_MEMORY_CONFIG)
-            keeper.migrate_legacy_preferences()
-            preferences = keeper.load_preferences()
-            warm_memory = keeper.build_warm_brief()
-            if preferences:
-                agent_logger.info(f"Loaded preferences for {user_id}: {list(preferences.keys())}")
-        except Exception as e:
-            agent_logger.warning(f"Failed to build warm memory: {e}")
-
-    return ProcurementContext(
-        user_id=user_id,
-        username=username,
-        preferences=preferences,
-        warm_memory=warm_memory,
-    )
 
 
 def create_main_agent(
@@ -226,9 +191,8 @@ def create_main_agent(
     # ===== 5. 组装中间件栈 =====
     # 自定义中间件
     # Harness 阶段状态机（仅 phase / plan，不做结果审查）
-    from ..middlewares.context_injection import ContextInjectionMiddleware
-    from ..middlewares.memory_consolidation import MemoryConsolidationMiddleware
-    from ..middlewares.memory_update import MemoryUpdateMiddleware
+    from ..middlewares.memory_journal import MemoryJournalMiddleware
+    from ..middlewares.memory_retrieval import MemoryRetrievalMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
     from ..middlewares.phase import HarnessPhaseMiddleware
     from ..middlewares.runtime_binding import RuntimeBindingMiddleware
@@ -237,7 +201,39 @@ def create_main_agent(
     from ..middlewares.skills_sync import SkillsSyncMiddleware
     from ..middlewares.tools_summarization import ToolsSummarizationMiddleware
     from ..middlewares.user_skills_restore import UserSkillsRestoreMiddleware
-    from ..middlewares.warm_memory import WARM_MEMORY_SLOT, WarmMemoryMiddleware
+    from ..middlewares.warm_memory import WARM_MEMORY_SLOT
+
+    memory_store = get_memory_store()
+    if getattr(memory_store, "supports_journal", False):
+        memory_before = [
+            MemoryRetrievalMiddleware(
+                store=memory_store, user_id=user_context.user_id
+            )
+        ]
+        memory_after = [
+            MemoryJournalMiddleware(
+                store=memory_store, user_id=user_context.user_id
+            )
+        ]
+    else:
+        # Rollback path: MEMORY_BACKEND=mongo keeps the V1 middlewares.
+        from ..middlewares.memory_consolidation import MemoryConsolidationMiddleware
+        from ..middlewares.memory_update import MemoryUpdateMiddleware
+        from ..middlewares.warm_memory import WarmMemoryMiddleware
+
+        memory_before = [
+            WarmMemoryMiddleware(
+                store=memory_store, user_id=user_context.user_id
+            )
+        ]
+        memory_after = [
+            MemoryUpdateMiddleware(
+                store=memory_store, user_id=user_context.user_id
+            ),
+            MemoryConsolidationMiddleware(
+                store=memory_store, user_id=user_context.user_id
+            ),
+        ]
 
     # 注意：create_deep_agent 内部已自动添加：
     # - SummarizationMiddleware（自动摘要 + compact_conversation 工具）
@@ -275,6 +271,7 @@ def create_main_agent(
         RuntimeBindingMiddleware(
             user_id=user_context.user_id,
             store=store,
+            memory_store=memory_store,
             sandbox=sandbox_backend if managed_sandbox else None,
         ),
         SandboxHealthMiddleware(
@@ -285,15 +282,13 @@ def create_main_agent(
             check_interval=SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
         ),                                                            # 1. 沙箱健康检查 + 重建
         HarnessPhaseMiddleware(),                                     # 2. 阶段状态机（不审查）
-        ContextInjectionMiddleware(user_context=user_context),        # 3. 用户上下文注入
         OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
-        WarmMemoryMiddleware(store=store, user_id=user_context.user_id),
+        *memory_before,
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
         user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
         ToolsSummarizationMiddleware(),                               # 6. 摘要监控
-        MemoryUpdateMiddleware(store=store, user_id=user_context.user_id),      # 7. 偏好提取（WARM）
-        MemoryConsolidationMiddleware(store=store, user_id=user_context.user_id),   # 7.5 情节归档 + 遗忘（COLD）
+        *memory_after,                                                # 7. journal / 偏好 / 情节
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
         # 结果审查（RubricMiddleware）已移除：不再自动重写用户答案。
         # --- 框架内置中间件（调用限制）---
