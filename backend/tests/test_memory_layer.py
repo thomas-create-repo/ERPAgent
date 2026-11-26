@@ -152,6 +152,61 @@ def test_preferences_merge_list_union_with_cap():
 
 
 @case
+def test_preferences_merge_list_does_not_store_none():
+    """回归：首次写列表时 old=None，不能把 None 存进 recent_*。"""
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1")
+
+    keeper.merge_preferences({"recent_suppliers": ["A"], "recent_queries": ["查A"]})
+
+    prefs = keeper.load_preferences()
+    assert prefs["recent_suppliers"] == ["A"], prefs
+    assert prefs["recent_queries"] == ["查A"], prefs
+    assert None not in prefs["recent_suppliers"], prefs
+    assert None not in prefs["recent_queries"], prefs
+
+
+@case
+def test_semantic_ttl_comes_from_config_and_expires():
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1", _cfg(semantic_ttl_days=30))
+    keeper.merge_preferences({"preferred_chart_type": "pie"})
+
+    item = keeper.active_semantic("preferred_chart_type")
+    assert item is not None and item.ttl_days == 30, item
+    assert keeper.load_preferences()["preferred_chart_type"] == "pie"
+
+    item.created_at = _iso(90)
+    keeper.put(item)
+
+    # 过期语义记忆不再生效，也不能从旧投影里复活。
+    assert keeper.active_semantic("preferred_chart_type") is None
+    assert "preferred_chart_type" not in keeper.load_preferences()
+
+
+@case
+def test_procedural_ttl_is_refreshed_on_update():
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1", _cfg(procedural_ttl_days=10))
+    keeper.upsert_procedural("flow", "先查供应商")
+    keeper.upsert_procedural("flow", "先查库存")
+
+    item = keeper.get("procedural", "rule_flow")
+    assert item is not None and item.content == "先查库存"
+    assert item.ttl_days == 10, item
+
+
+@case
+def test_load_preferences_overlays_direct_semantic_write():
+    """remember 直接写 semantic 时，读取投影也必须看到新值。"""
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1")
+    keeper.upsert_semantic("preferred_chart_type", "line")
+
+    assert keeper.load_preferences()["preferred_chart_type"] == "line"
+
+
+@case
 def test_extract_chart_and_output_preferences():
     """P0-2：祈使语境下的偏好也能抽出来，不再要求"以后/默认/总是"。"""
     messages = [
@@ -359,6 +414,34 @@ def test_forget_removes_expired_items():
     assert stats["expired"] == 1, stats
     assert keeper.get("episodic", "ep_t-old") is None
     assert keeper.get("episodic", "ep_t-new") is not None
+
+
+@case
+def test_forget_clears_expired_semantic_projection():
+    """TTL 删除 semantic 后，旧投影不能被 migrate 重新复活。"""
+    store = FakeStore()
+    cfg = _cfg(semantic_ttl_days=30)
+    keeper = MemoryKeeper(store, "u1", cfg)
+    keeper.merge_preferences({"preferred_chart_type": "pie"})
+
+    item = keeper.active_semantic("preferred_chart_type")
+    item.created_at = _iso(90)
+    keeper.put(item)
+
+    keeper.forget(force=True)
+    assert keeper.active_semantic("preferred_chart_type") is None
+    assert "preferred_chart_type" not in keeper.load_preferences()
+    assert keeper.migrate_legacy_preferences() == 0
+    assert keeper.active_semantic("preferred_chart_type") is None
+
+
+@case
+def test_consolidate_without_thread_does_not_create_episode():
+    store = FakeStore()
+    keeper = MemoryKeeper(store, "u1")
+    keeper.consolidate([Msg("human", "查供应商"), Msg("ai", "完成")])
+
+    assert keeper.list_items("episodic") == []
 
 
 @case

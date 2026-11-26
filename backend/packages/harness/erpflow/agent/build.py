@@ -53,24 +53,15 @@ async def precompute_agent_context(
     warm_memory = ""
 
     if store is not None:
-        try:
-            namespace = ("user-preferences", user_id)
-            items = store.search(namespace)
-            for item in items:
-                if item.key == "preferences" and isinstance(item.value, dict):
-                    preferences.update(item.value)
-            if preferences:
-                agent_logger.info(f"Loaded preferences for {user_id}: {list(preferences.keys())}")
-        except Exception as e:
-            agent_logger.warning(f"Failed to load preferences: {e}")
-
-        # WARM 层：语义记忆（偏好）+ 近期情节摘要，常驻注入系统提示词
+        # 以 MemoryKeeper 为唯一读取入口：它会把旧投影和当前有效语义记忆合并，
+        # 避免直接读 ("user-preferences", user_id) 拿到过期投影。
         try:
             keeper = MemoryKeeper(store, user_id, DEFAULT_MEMORY_CONFIG)
             keeper.migrate_legacy_preferences()
+            preferences = keeper.load_preferences()
             warm_memory = keeper.build_warm_brief()
-            if not preferences:
-                preferences.update(keeper.load_preferences())
+            if preferences:
+                agent_logger.info(f"Loaded preferences for {user_id}: {list(preferences.keys())}")
         except Exception as e:
             agent_logger.warning(f"Failed to build warm memory: {e}")
 

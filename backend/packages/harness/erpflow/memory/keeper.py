@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from functools import wraps
 from typing import TYPE_CHECKING, Any
 
 from . import namespaces as ns
@@ -69,6 +71,10 @@ def _merge_value(old: Any, new: Any, cap: int) -> Any:
         for value in list(new if isinstance(new, list) else [new]) + list(
             old if isinstance(old, list) else [old]
         ):
+            # 首次写入时 old 是 None；不跳过会得到 ["A", None]，后续还会被
+            # 注入到偏好字典/提示词里。
+            if value is None:
+                continue
             if value not in merged:
                 merged.append(value)
         return merged[:cap]
@@ -87,6 +93,27 @@ def reset_sweep_state() -> None:
     _LAST_SWEEP.clear()
 
 
+# 同一用户的读改写需要串行化。MemoryKeeper 每轮都会新建实例，所以锁不能
+# 放在实例上；跨进程的原子性仍依赖 Store（当前没有跨记录事务）。
+_USER_WRITE_LOCKS: dict[str, threading.RLock] = {}
+_USER_WRITE_LOCKS_GUARD = threading.Lock()
+
+
+def _write_lock_for(user_id: str) -> threading.RLock:
+    with _USER_WRITE_LOCKS_GUARD:
+        return _USER_WRITE_LOCKS.setdefault(user_id, threading.RLock())
+
+
+def _serialized(method):
+    """按用户串行化会修改记忆的方法；RLock 允许 merge 内再调用 upsert。"""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._write_lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class MemoryKeeper:
     """一位用户的记忆管家。"""
 
@@ -96,6 +123,7 @@ class MemoryKeeper:
         self._store = store
         self.user_id = user_id or "default_user"
         self.config = config or DEFAULT_MEMORY_CONFIG
+        self._write_lock = _write_lock_for(self.user_id)
 
     # ============================================================
     # 基础读写
@@ -168,6 +196,7 @@ class MemoryKeeper:
     # 语义记忆：写入即冲突消解（双时态）
     # ============================================================
 
+    @_serialized
     def upsert_semantic(
         self,
         key: str,
@@ -189,34 +218,24 @@ class MemoryKeeper:
         current = self.active_semantic(key)
         if current is not None and current.content == content:
             current.touch()
+            current.ttl_days = self.config.semantic_ttl_days
             return self.put(current)
 
+        replacement = MemoryItem(
+            id=new_id("sem"),
+            type=SEMANTIC,
+            content=content,
+            summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
+            key=key,
+            tags=["preference", key],
+            source=source or {},
+            confidence=confidence,
+            evidence=evidence,
+            ttl_days=self.config.semantic_ttl_days,
+        )
         if current is not None:
-            replacement = MemoryItem(
-                id=new_id("sem"),
-                type=SEMANTIC,
-                content=content,
-                summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
-                key=key,
-                tags=["preference", key],
-                source=source or {},
-                confidence=confidence,
-                evidence=evidence,
-            )
             current.invalidate(by=replacement.id)
             self.put(current)
-        else:
-            replacement = MemoryItem(
-                id=new_id("sem"),
-                type=SEMANTIC,
-                content=content,
-                summary=summary or f"{_PREFERENCE_LABELS.get(key, key)}：{content}",
-                key=key,
-                tags=["preference", key],
-                source=source or {},
-                confidence=confidence,
-                evidence=evidence,
-            )
         return self.put(replacement)
 
     def active_semantic(self, key: str, now: datetime | None = None) -> MemoryItem | None:
@@ -239,6 +258,7 @@ class MemoryKeeper:
     # 情节记忆：一次会话一条，按 thread_id 幂等
     # ============================================================
 
+    @_serialized
     def archive_episode(
         self,
         thread_id: str,
@@ -293,6 +313,7 @@ class MemoryKeeper:
     # 程序记忆
     # ============================================================
 
+    @_serialized
     def upsert_procedural(
         self,
         key: str,
@@ -316,6 +337,7 @@ class MemoryKeeper:
             existing.tags = sorted(set(list(existing.tags) + list(tags or [])))
             existing.confidence = confidence
             existing.source = source or existing.source
+            existing.ttl_days = self.config.procedural_ttl_days
             return self.put(existing)
 
         item = MemoryItem(
@@ -335,8 +357,30 @@ class MemoryKeeper:
     # WARM 投影（给 system_prompt 用）
     # ============================================================
 
-    def load_preferences(self) -> dict[str, Any]:
-        """读取 WARM 投影里的偏好字典（旧命名空间，语义已改为投影/缓存）。"""
+    def _stable_semantic_state(
+        self, now: datetime | None = None
+    ) -> tuple[dict[str, str], set[str]]:
+        """返回当前有效的稳定偏好值，以及曾经出现过的稳定 key。
+
+        第二个集合用于区分两种情况：
+        - 旧投影里有、但从未迁入 semantic：保留，等待 migrate；
+        - semantic 里有过、但已失效/过期：从投影中移除，避免旧偏好复活。
+        """
+        values: dict[str, str] = {}
+        seen: set[str] = set()
+        items = self.list_items(SEMANTIC)
+        items.sort(key=lambda i: i.created_at, reverse=True)
+        for item in items:
+            if item.key not in STABLE_PREFERENCE_KEYS:
+                continue
+            seen.add(item.key)
+            if not item.is_valid(now) or item.key in values:
+                continue
+            values[item.key] = item.content
+        return values, seen
+
+    def _load_preferences_raw(self) -> dict[str, Any]:
+        """读取旧命名空间里的原始投影，不叠加 semantic。"""
         if not self.available:
             return {}
         try:
@@ -347,6 +391,24 @@ class MemoryKeeper:
             return {}
         value = getattr(raw, "value", None)
         return dict(value) if isinstance(value, dict) else {}
+
+    def load_preferences(self) -> dict[str, Any]:
+        """读取 WARM 投影，并用当前有效语义记忆覆盖稳定偏好。
+
+        投影是兼容旧数据的缓存，不是唯一事实源；否则 ``remember`` 直接写入
+        semantic、或语义记忆过期后，投影会长期返回旧值。
+        """
+        prefs = self._load_preferences_raw()
+        stable, seen = self._stable_semantic_state()
+        prefs.update(stable)
+        for key in seen - stable.keys():
+            prefs.pop(key, None)
+        # 清理旧版本写入过的 None；避免重新合并时继续带进提示词。
+        for field in ("recent_suppliers", "recent_queries"):
+            value = prefs.get(field)
+            if isinstance(value, list):
+                prefs[field] = [item for item in value if item is not None]
+        return prefs
 
     def save_preferences(self, preferences: dict[str, Any]) -> None:
         if not self.available:
@@ -360,6 +422,7 @@ class MemoryKeeper:
         except Exception:
             pass
 
+    @_serialized
     def merge_preferences(
         self,
         updates: dict[str, Any],
@@ -424,6 +487,7 @@ class MemoryKeeper:
     # COLD 检索
     # ============================================================
 
+    @_serialized
     def search(
         self,
         query: str,
@@ -479,6 +543,7 @@ class MemoryKeeper:
     # 整合与遗忘
     # ============================================================
 
+    @_serialized
     def forget(self, *, force: bool = False, now: datetime | None = None) -> dict[str, int]:
         """遗忘扫描：清理过期、超限、超量的记忆。
 
@@ -494,10 +559,13 @@ class MemoryKeeper:
         _LAST_SWEEP[self.user_id] = time.time()
 
         now_dt = now or datetime.now()
+        deleted_semantic_keys: set[str] = set()
 
         for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
             for item in self.list_items(memory_type):
                 if item.is_expired(now_dt):
+                    if item.type == SEMANTIC and item.key:
+                        deleted_semantic_keys.add(item.key)
                     self.delete(item)
                     stats["expired"] += 1
 
@@ -516,6 +584,8 @@ class MemoryKeeper:
             stale_items.sort(key=lambda i: (i.created_at, i.updated_at), reverse=True)
             keep = max(0, self.config.max_semantic_history - len(active))
             for stale in stale_items[keep:]:
+                if stale.key:
+                    deleted_semantic_keys.add(stale.key)
                 self.delete(stale)
                 stats["history"] += 1
 
@@ -526,6 +596,20 @@ class MemoryKeeper:
             for stale in episodes[self.config.max_episodes:]:
                 self.delete(stale)
                 stats["overflow"] += 1
+
+        # 语义记忆被硬删除后同步清掉投影，否则下一次 migrate_legacy_preferences
+        # 会把投影里的旧值重新迁回 semantic，TTL 等于没生效。
+        if deleted_semantic_keys:
+            prefs = self._load_preferences_raw()
+            changed = False
+            for key in deleted_semantic_keys:
+                if key not in STABLE_PREFERENCE_KEYS:
+                    continue
+                if self.active_semantic(key) is None and key in prefs:
+                    prefs.pop(key, None)
+                    changed = True
+            if changed:
+                self.save_preferences(prefs)
 
         return stats
 
@@ -550,9 +634,9 @@ class MemoryKeeper:
             )
 
         digest = summarize_episode(messages, self.config, thread_id=thread_id)
-        if digest:
+        if thread_id and digest:
             item = self.archive_episode(
-                thread_id or digest.get("thread_id") or new_id("ep"),
+                thread_id,
                 goal=digest.get("goal", ""),
                 summary=digest.get("summary", ""),
                 task_type=digest.get("task_type", "general"),
@@ -573,6 +657,7 @@ class MemoryKeeper:
     # 迁移
     # ============================================================
 
+    @_serialized
     def migrate_legacy_preferences(self) -> int:
         """把旧命名空间里的偏好补建为语义记忆（幂等，重复调用无副作用）。
 
