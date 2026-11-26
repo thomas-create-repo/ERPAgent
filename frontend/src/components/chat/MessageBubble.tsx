@@ -8,7 +8,7 @@ import StreamingMarkdown from "./StreamingMarkdown";
 import ArtifactPanel from "./ArtifactPanel";
 import BubblingDots from "./BubblingDots";
 import ProcessHeader from "./ProcessHeader";
-import ProcessDrawer from "./ProcessDrawer";
+import ToolCallDisplay from "./ToolCallDisplay";
 
 interface Props {
   message: ChatMessage;
@@ -47,13 +47,6 @@ function formatDuration(ms: number): string {
 
 type ProcessStatus = "streaming" | "done" | "interrupted" | "error";
 
-const STATUS_LABEL: Record<ProcessStatus, string> = {
-  streaming: "正在思考",
-  done: "思考完成",
-  interrupted: "等待你确认",
-  error: "执行中断",
-};
-
 function MessageBubble({
   message,
   isStreaming,
@@ -66,7 +59,6 @@ function MessageBubble({
   // 只影响产物面板的更新时机，正文仍然使用实时 content。
   const deferredContent = useDeferredValue(message.content);
   const [copied, setCopied] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -76,8 +68,8 @@ function MessageBubble({
   }, []);
 
   // 有 parts 就按真实顺序还原；旧消息回退成"工具在上、正文在下"。
-  // 注意：这里保留原始 parts 索引，内部工具只在 toolCalls 展示时过滤，
-  // 否则旧消息的 finalStartIndex 会因为数组前移而切错。
+  // 注意：这里保留原始 parts 索引，否则旧消息的 finalStartIndex 会因为
+  // 数组前移而切错；内部工具在 visibleParts 阶段统一过滤。
   const parts = useMemo<MessagePart[]>(() => {
     if (message.parts && message.parts.length > 0) {
       return message.parts;
@@ -96,22 +88,38 @@ function MessageBubble({
   // 新消息不再产生该字段，全部正文就是答案。
   const finalStart = message.finalStartIndex ?? 0;
 
+  // 正文按真实 part 顺序展示：tool 仍在对话里，text 只保留终稿。
+  // 旧历史消息的 finalStartIndex 只用于跳过正文草稿，不隐藏工具调用。
+  const visibleParts = useMemo(
+    () =>
+      parts.filter((part, idx) => {
+        if (part.type === "tool") return !INTERNAL_TOOL_RE.test(part.call.name);
+        return idx >= finalStart && part.text.trim().length > 0;
+      }),
+    [parts, finalStart]
+  );
   const toolCalls = useMemo(
     () =>
-      parts
+      visibleParts
         .filter((p): p is { type: "tool"; call: ToolCallInfo } => p.type === "tool")
-        .map((p) => p.call)
-        .filter((tc) => !INTERNAL_TOOL_RE.test(tc.name)),
-    [parts]
+        .map((p) => p.call),
+    [visibleParts]
   );
   const answerTexts = useMemo(
     () =>
-      parts
-        .slice(finalStart)
+      visibleParts
         .filter((p) => p.type === "text")
         .map((p) => p.text)
         .filter((t) => t.trim()),
-    [parts, finalStart]
+    [visibleParts]
+  );
+  const lastTextIndex = useMemo(
+    () =>
+      visibleParts.reduce(
+        (last, part, idx) => (part.type === "text" ? idx : last),
+        -1
+      ),
+    [visibleParts]
   );
 
   const hasAnswerText = answerTexts.length > 0;
@@ -202,7 +210,7 @@ function MessageBubble({
 
       {/* 正文不套卡片：回答再长也不会被包成一个长条边框 */}
       <div className="min-w-0 flex-1 pt-1 flex flex-col gap-2">
-        {/* 执行过程入口：正文上方一行，点开右侧抽屉 */}
+        {/* 执行状态：一行摘要；工具卡片本身按顺序留在对话里 */}
         {hasProcess && (
           <ProcessHeader
             status={status}
@@ -211,19 +219,28 @@ function MessageBubble({
             endedAt={message.endedAt}
             stepCount={toolCalls.length}
             hasAnswerText={hasAnswerText}
-            onOpen={() => setDrawerOpen(true)}
           />
         )}
 
-        {/* 答案区：只展示最终正文，不再展示草稿 / 修订稿 */}
-        {answerTexts.map((text, idx) => {
-          const isLast = idx === answerTexts.length - 1;
+        {/* 答案区：只展示最终正文；工具调用按 part 顺序内联展示 */}
+        {visibleParts.map((part, idx) => {
+          if (part.type === "text") {
+            return (
+              <div key={`answer-${idx}`} className="markdown-body">
+                <StreamingMarkdown text={part.text} />
+                {idx === lastTextIndex && showAnswerTailDots && (
+                  <BubblingDots className="text-accent ml-1 align-middle" />
+                )}
+              </div>
+            );
+          }
+          if (!showToolCalls) return null;
           return (
-            <div key={`answer-${idx}`} className="markdown-body">
-              <StreamingMarkdown text={text} />
-              {isLast && showAnswerTailDots && (
-                <BubblingDots className="text-accent ml-1 align-middle" />
-              )}
+            <div
+              key={`tool-${part.call.id || "call"}-${idx}`}
+              className="rounded-[8px] border border-hairline bg-surface/40 px-1.5 py-0.5"
+            >
+              <ToolCallDisplay toolCall={part.call} />
             </div>
           );
         })}
@@ -240,7 +257,7 @@ function MessageBubble({
           <span className="font-mono text-[11px] text-ink-3">来源 {sourceLabel}</span>
         )}
 
-        {/* 收尾信息条：用时、步骤数，以及执行详情 / 复制入口 */}
+        {/* 收尾信息条：用时、步骤数和复制入口 */}
         {showFooter && (
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-3">
             {duration !== null && (
@@ -250,14 +267,6 @@ function MessageBubble({
               <span className="font-mono tnum">{toolCalls.length} 个步骤</span>
             )}
             <div className="ml-auto flex items-center gap-0.5">
-              {hasProcess && (
-                <button
-                  onClick={() => setDrawerOpen(true)}
-                  className="h-6 px-1.5 rounded-[4px] hover:bg-raised/60 transition-colors"
-                >
-                  查看执行详情
-                </button>
-              )}
               {copyText && (
                 <button
                   onClick={handleCopy}
@@ -271,20 +280,6 @@ function MessageBubble({
           </div>
         )}
       </div>
-
-      {/* 执行详情抽屉：portal 到 body，避免被消息列的布局与滚动裁切 */}
-      <ProcessDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        statusLabel={STATUS_LABEL[status]}
-        startedAt={message.startedAt}
-        endedAt={message.endedAt}
-        stepCount={toolCalls.length}
-        phase={live?.phase ?? "idle"}
-        phaseLabel={live?.phaseLabel ?? ""}
-        toolCalls={toolCalls}
-        showToolCalls={showToolCalls}
-      />
     </div>
   );
 }

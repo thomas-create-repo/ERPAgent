@@ -29,9 +29,8 @@ frontend/
   src/hooks/useChat.ts       对话状态机、parts / 工具 / 阶段
   src/hooks/useSSE.ts        SSE 解析结果按 rAF 批量派发
   src/components/chat/
-    MessageBubble.tsx        答案区 / 执行详情入口 / footer
-    ProcessHeader.tsx        “正在思考”入口
-    ProcessDrawer.tsx        右侧执行详情（阶段 / 工具）
+    MessageBubble.tsx        答案区 / 内联工具卡片 / footer
+    ProcessHeader.tsx        “正在思考 / 思考完成”状态摘要
     StreamingMarkdown.tsx    按 block memo 的流式 Markdown
     Markdown.tsx             Markdown 渲染、产物链接下载
     ArtifactPanel.tsx        产物预览 / 下载 / 新标签
@@ -195,12 +194,11 @@ error          {"message": "..."}
 `MessageBubble.tsx`：
 
 - `parts` 中的 **text** → 答案区；
-- 所有 **tool** → 右侧抽屉；
+- 所有 **tool** → 按 part 顺序内联在对话中，可展开参数/结果 JSON；
 - 新消息没有终稿分界字段，答案就是全部正文；
 - 旧消息若带 `finalStartIndex`，只读取该下标之后的 text，避免把历史修订稿重新显示出来；
-- `ProcessHeader`：正文上方一行“正在思考 / 思考完成”，点击打开 `ProcessDrawer`；
-- `ProcessDrawer`：状态摘要、4 阶段、工具时间线；
-- 工具参数/结果 JSON 只在抽屉里展开，不进入正文。
+- `ProcessHeader`：正文上方一行“正在思考 / 思考完成”、耗时和步骤数；
+- 工具卡片默认折叠，点击只展开该工具的参数/结果，不进入右侧面板。
 
 ### 5.4 不再有草稿
 
@@ -208,7 +206,7 @@ error          {"message": "..."}
 - 没有“稳定草稿”
 - 没有“审查中，完成后自动更新”
 - 没有“审查后未生成终稿”
-- 没有抽屉里的“过程正文 / 草稿”
+- 没有执行详情里的“过程正文 / 草稿”
 
 ### 5.5 流式 Markdown
 
@@ -259,10 +257,10 @@ error          {"message": "..."}
    - `reasoning_content` 发 `reasoning` 事件，当前只驱动活动状态；
    - 不展示、不落库。
 
-2. **工具明细与答案分离**
+2. **工具明细留在对话里**
    - 答案区只承载正文；
-   - 工具原始 JSON 在右侧抽屉；
-   - 好处是正文可读、证据可追溯。
+   - 工具卡片按真实调用顺序内联展示，展开后查看参数/结果；
+   - 好处是证据和答案在同一阅读流里，不需要跳到侧边栏。
 
 3. **移除 LLM 结果审查**
    - 不再有“生成 → grader 检查 → 重写 → 再检查”；
@@ -327,9 +325,9 @@ error          {"message": "..."}
 | 阶段状态 | `packages/harness/erpflow/middlewares/phase.py` |
 | 系统提示词 | `packages/harness/erpflow/memory/prompts.py` |
 | 消息状态 | `frontend/src/hooks/useChat.ts` |
-| 答案区 / 工具抽屉 | `frontend/src/components/chat/MessageBubble.tsx` |
-| 状态入口 | `frontend/src/components/chat/ProcessHeader.tsx` |
-| 右侧执行详情 | `frontend/src/components/chat/ProcessDrawer.tsx` |
+| 答案区 / 内联工具卡片 | `frontend/src/components/chat/MessageBubble.tsx` |
+| 执行状态摘要 | `frontend/src/components/chat/ProcessHeader.tsx` |
+| 单个工具卡片 | `frontend/src/components/chat/ToolCallDisplay.tsx` |
 | 流式 Markdown | `frontend/src/components/chat/StreamingMarkdown.tsx` |
 | 下载/链接规则 | `frontend/src/lib/artifact-links.ts` |
 | 报告查看页 | `frontend/src/app/view/page.tsx` |

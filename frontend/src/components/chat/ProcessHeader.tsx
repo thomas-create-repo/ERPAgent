@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Check, ChevronRight, Pause } from "lucide-react";
+import { AlertCircle, Check, Pause } from "lucide-react";
 import BubblingDots from "./BubblingDots";
 
 interface Props {
@@ -11,7 +11,6 @@ interface Props {
   endedAt?: number;
   stepCount: number;
   hasAnswerText: boolean;
-  onOpen: () => void;
 }
 
 /** 超过这个静默时长就提示"可能较慢"：服务端还在跑，只是暂时没有事件 */
@@ -29,8 +28,8 @@ function formatElapsed(ms: number, precise: boolean): string {
 }
 
 /**
- * 每条 assistant 消息正文上方的"正在思考"入口。
- * 只做一行安静的摘要，点开由 ProcessDrawer 展示完整执行过程。
+ * 每条 assistant 消息正文上方的执行状态摘要。
+ * 工具调用已在对话内联展示，这里只保留状态、耗时和步骤数。
  */
 export default function ProcessHeader({
   status,
@@ -39,7 +38,6 @@ export default function ProcessHeader({
   endedAt,
   stepCount,
   hasAnswerText,
-  onOpen,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -78,13 +76,7 @@ export default function ProcessHeader({
   const showBubbling = status === "streaming" && !hasAnswerText;
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title="查看执行详情"
-      aria-label="查看执行详情"
-      className="flex items-center gap-2 h-7 -ml-1 px-1 rounded-[4px] text-[12px] text-ink-3 hover:bg-raised/50 hover:text-ink-2 transition-colors ease-quiet self-start"
-    >
+    <div className="flex items-center gap-2 h-7 -ml-1 px-1 text-[12px] text-ink-3 self-start">
       {showBubbling ? (
         <BubblingDots className="shrink-0 text-accent" />
       ) : status === "streaming" ? (
@@ -118,8 +110,6 @@ export default function ProcessHeader({
           · {stepCount} 步
         </span>
       )}
-
-      <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
-    </button>
+    </div>
   );
 }
