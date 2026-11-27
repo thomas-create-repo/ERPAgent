@@ -470,6 +470,28 @@ def test_injection_bundle_respects_budget_and_tracks_used_ids(repo):
     assert bundle.used_ids
 
 
+def test_injection_keeps_distinct_facts_for_same_subject(repo):
+    from erpflow.memory.injection import build_bundle
+
+    user = _user()
+    keeper = MemoryKeeper(repo, user)
+    keeper.upsert_semantic(
+        "fact:hs-lead", "华胜机械常规交期为20天", subject="华胜机械",
+        category="supplier", confidence=0.9,
+    )
+    keeper.upsert_semantic(
+        "fact:hs-address", "华胜机械位于宁波北仑", subject="华胜机械",
+        category="supplier", confidence=0.9,
+    )
+
+    location = build_bundle(keeper, "华胜在哪里", budget_tokens=600)
+    lead_time = build_bundle(keeper, "华胜交期多久", budget_tokens=600)
+    assert "宁波" in location.text
+    assert "20" in lead_time.text
+    assert len(location.used_ids) >= 1
+    assert len(lead_time.used_ids) >= 1
+
+
 def test_worker_consumes_journal(repo, monkeypatch):
     from erpflow.memory.config import MemoryConfig
     from erpflow.memory.worker import MemoryWorker

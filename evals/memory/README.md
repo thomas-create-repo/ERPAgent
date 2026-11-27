@@ -46,3 +46,17 @@ PYTHONPATH=backend/packages/harness \
 
 This is a release/prompt-change check, not the CI gate. See
 [`QUALITY.md`](QUALITY.md) for the latest result, findings and caveats.
+
+
+## Worker end-to-end check
+
+`e2e_worker.py` writes a journal, runs `MemoryWorker` with the real LLM, applies
+the result in Postgres, and checks retrieval/review/event behavior.
+
+```bash
+PYTHONPATH=backend/packages/harness \
+  backend/.venv/bin/python evals/memory/e2e_worker.py \
+  --out /tmp/memory-worker-e2e.json
+```
+
+This is a manual integration check, not part of the deterministic CI gate.

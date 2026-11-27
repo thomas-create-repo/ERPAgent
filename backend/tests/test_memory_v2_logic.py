@@ -122,6 +122,9 @@ def test_assistant_only_and_profile_sanitizing():
     assert strip_high_impact("主要采购精密齿轮，结算用人民币") == "主要采购精密齿轮，结算用人民币"
     assert strip_profile_details("常用物料包括 M-1024 和 M-2048，规格均为 40Cr。") == ""
     assert strip_profile_details("主要采购精密齿轮和轴承") == "主要采购精密齿轮和轴承"
+    assert strip_profile_details(
+        "主要采购机加工件；供应商包括宁波北仑的华胜机械（精密齿轮）"
+    ) == "主要采购机加工件"
 
 
 def test_question_only_detection():

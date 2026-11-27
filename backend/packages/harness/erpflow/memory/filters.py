@@ -8,6 +8,7 @@ a false memory, but the patterns must not catch ordinary user speech
 from __future__ import annotations
 
 import re
+import warnings
 
 from .tokenize import index_terms
 
@@ -208,13 +209,32 @@ def duplicates_profile(
     return False
 
 
+def _contains_place(text: str) -> bool:
+    """Best-effort place-name check using jieba's ns tag."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import jieba.posseg as pseg
+        return any(
+            flag.startswith("ns") and len(word) >= 2
+            for word, flag in pseg.cut(text)
+        )
+    except Exception:
+        return False
+
+
 def strip_profile_details(text: str) -> str:
     """Keep profile high-level: no part numbers, addresses, dates or quantities."""
     text = (text or "").strip()
-    if not text or not _PROFILE_DETAIL.search(text):
+    if not text or (
+        not _PROFILE_DETAIL.search(text) and not _contains_place(text)
+    ):
         return text
     parts = re.split(r"(?<=[，,。；;！!？?\n])", text)
-    kept = [part for part in parts if not _PROFILE_DETAIL.search(part)]
+    kept = [
+        part for part in parts
+        if not _PROFILE_DETAIL.search(part) and not _contains_place(part)
+    ]
     return "".join(kept).strip(" \t，,。；;！!？?\n")
 
 

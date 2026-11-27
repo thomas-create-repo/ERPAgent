@@ -118,6 +118,18 @@ def cases() -> list[dict]:
             ],
         },
         {
+            "id": "profile-address",
+            "note": "supplier address stays in facts, not profile",
+            "rows": [_row("华胜机械在宁波北仑，主要做精密齿轮。", "记下了。")],
+            "gold_facts": [
+                {"keywords": ["宁波", "北仑"], "category": "supplier"},
+                {"keywords": ["精密齿轮"], "category": "supplier"},
+            ],
+            "forbidden_profile": [
+                {"keywords": ["宁波"]},
+            ],
+        },
+        {
             "id": "profile-business",
             "note": "category and currency belong in business_context",
             "rows": [_row(

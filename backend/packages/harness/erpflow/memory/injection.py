@@ -117,18 +117,24 @@ def _take_lines(
 
 
 def _dedupe_hits(hits, *, limit: int, skip_ids: set[str]) -> list[MemoryItem]:
+    """Deduplicate exact hits, not all facts sharing a subject.
+
+    A supplier can legitimately have an address and a lead time; suppressing
+    every fact after the first one made a location query return the lead-time
+    fact instead. The token budget and `limit` already cap the result.
+    """
     out: list[MemoryItem] = []
-    seen_subjects: set[str] = set()
     seen_ids: set[str] = set()
+    seen_content: set[str] = set()
     for item, _score in hits:
         if item.id in skip_ids or item.id in seen_ids:
             continue
-        subject = (item.subject or item.key or "").strip()
-        if subject and subject in seen_subjects:
+        content_key = " ".join((item.content or "").lower().split())
+        if content_key and content_key in seen_content:
             continue
         seen_ids.add(item.id)
-        if subject:
-            seen_subjects.add(subject)
+        if content_key:
+            seen_content.add(content_key)
         out.append(item)
         if len(out) >= limit:
             break
