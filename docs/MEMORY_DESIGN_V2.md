@@ -11,7 +11,7 @@
 > 实现状态（2026-11-27）：M0–M4 已落地——Postgres schema / jieba / journal /
 > worker / consolidation / filters / retrieval gate / 预算注入 / manage_memory /
 > `/api/memory` / 前端记忆面板 / `evals/memory` 离线回归 / 整合事件面板 /
-> 真实模型质量评估（23 用例，2 轮 23/23）。待做：更大真实语料集、多 worker
+> 真实模型质量评估（35 用例，3 轮 35/35）。待做：更大真实语料集、多 worker
 > 压测、生产认证（当前 user_id 仍由调用方传入）。
 
 ---

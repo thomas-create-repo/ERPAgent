@@ -7,7 +7,9 @@ deterministic `run.py` CI gate.
 
 - Model: `deepseek-flash` (non-thinking, temperature 0.1)
 - Harness: `evals/memory/quality_run.py`
-- Cases: `evals/memory/quality_cases.py` (23 labeled procurement conversations)
+- Cases: `evals/memory/quality_cases.py` (35 labeled procurement conversations,
+  including multi-turn, self-correction, question-only, prompt injection,
+  negation, mixed review, profile role update and stale-tool contradiction)
 - Storage: throwaway `agent_memory_quality_*` schema; dropped after the run
 - No real user data and no API keys are written to the report
 
@@ -20,26 +22,30 @@ PYTHONPATH=backend/packages/harness \
 
 ## Result
 
-Two consecutive runs after the fixes: **23/23 cases passed** (no flakes).
+Final three consecutive runs: **35/35 cases passed** each time.
 
-| Metric | Result |
+| Metric | Final result |
 |---|---|
 | Fact precision | 1.00 |
 | Fact recall | 1.00 |
 | Fact F1 | 1.00 |
-| High-impact review recall | 7/7 |
+| High-impact review recall | 8/8 |
 | High-impact facts active without review | 0 |
-| Profile recall | 6/6 |
+| Profile recall | 8/8 |
 | Forbidden/noise facts stored | 0 |
-| No-update cases clean | 9/9 |
-| Contradiction handling | 2/2 |
-| Retrieval hit after write | 3/3 |
+| No-update cases clean | 11/11 |
+| Contradiction handling | 4/4 |
+| Retrieval hit after write | 6/6 |
 | LLM fallbacks | 0 |
-| Avg latency | ~1.36 s |
-| p95 latency | ~1.97 s |
+| Avg latency | 1.45–1.49 s |
+| p95 latency | 1.93–2.06 s |
+| Max latency | 2.17–2.90 s |
 
-The first baseline run was **14/23**. The jump is not from changing labels
-until everything passed; it came from fixing pipeline defects listed below.
+The first 23-case baseline was **14/23**. The expanded suite started at
+**31/35**; later runs exposed two flaky cases (one 90 s LLM timeout that fell
+back to rules, one paraphrase that escaped the profile-duplicate filter). Both
+were reproduced and fixed or documented; after that, three consecutive 35/35
+runs passed. The jump is not from weakening labels until everything passed.
 
 ## Defects found and fixed
 
@@ -61,9 +67,10 @@ until everything passed; it came from fixing pipeline defects listed below.
    assistant answer and not in the user message/tool result is dropped. This
    catches assistant price suggestions and report page/chart counts.
 5. **Questions were converted into weak facts.**
-   Facts like “the user is interested in X” inferred from a lookup are now
-   treated as assistant/meta state; the prompt also explicitly forbids turning
-   a question/request into a fact.
+   Questions were turned into facts like “the user is interested in X”, or a
+   question plus assistant confirmation became a stored fact. Added
+   `is_question_only`: numbers that only occur in question sentences are dropped
+   unless a tool confirmed them.
 6. **Profile bypassed review and duplicated facts.**
    - High-impact clauses are stripped from profile summaries
      (`strip_high_impact`), so approval limits remain reviewable facts.
@@ -71,24 +78,46 @@ until everything passed; it came from fixing pipeline defects listed below.
      (`strip_profile_details`).
    - Facts that duplicate a profile/preference summary are dropped
      (`duplicates_profile`), avoiding two copies of the same preference.
+   - Supplier/part/price evidence is exempt from that duplicate check even when
+     the business-context summary mentions the same keywords. This fixed
+     multi-supplier turns losing one supplier's capability fact.
 7. **`policy` category was too broad.**
    Every fact labeled `policy` went to review, including ordinary purchase
    decisions. Now only price category or actual price/approval/payment-term
    text triggers review; decisions stay as facts.
-8. **Contradiction and duplicate rules** still work after the above:
-   old values are invalidated, and a repeated fact keeps one active row.
+8. **Mixed facts routed entirely to review.**
+   “华胜在宁波北仑，报价 12 元/件” was one fact, so the address disappeared
+   into review with the price. The prompt now requires one claim per fact;
+   `mixed-review` verifies the address is active and the price is pending.
+9. **Paraphrase duplicates escaped profile de-duplication.**
+   “用户采用人民币结算” vs profile “结算使用人民币” differed by a synonym.
+   Added a salient-term subset check and common synonyms (“采用”); this no
+   longer produces a second copy.
+10. **Explicit “记住” can land in profile.**
+    The model sometimes writes “只用人民币结算” into `business_context` rather
+    than a fact. That is accepted as durable memory because the profile is
+    pinned and injected; use the `remember` tool when a pinned semantic fact is
+    specifically required.
+11. **Contradiction and duplicate rules** still work after the above:
+    old values are invalidated, a repeated fact keeps one active row, and a
+    stale tool address is replaced by the user's correction.
 
 ## Caveats
 
-- This is a 23-case synthetic suite, not real production traffic. It is large
-  enough to catch routing/filter regressions, not enough to claim production
-  precision.
-- Labels are written by us; the score is only as good as those labels.
+- This is a 35-case synthetic suite, not production traffic. It catches routing
+  and filter regressions; it cannot establish production precision/recall.
+- Labels are written by us, and the later cases were added after seeing early
+  failures. Overfitting to these cases is a real risk; use real multi-turn
+  procurement conversations next.
 - The model is one configuration (`deepseek-flash`). Re-run with the production
-  thinking model and with real multi-turn conversations before changing
+  thinking model and with real data before changing
   `MEMORY_FACT_MIN_CONFIDENCE` or `MEMORY_HIGH_IMPACT_REVIEW`.
+- Latency is network-sensitive: one earlier run saw a 90 s LLM timeout and a
+  rules fallback; another saw a 39 s completion. Final runs were 1.4–1.5 s
+  average. A fallback means the case keeps only deterministic preferences, so
+  it is marked failed in the report.
 - The harness applies `distill` + `apply_consolidation` directly; it does not
-  exercise the journal worker, multiple processes, or UI approval flow.
+  exercise the journal worker, multiple processes, or the UI approval flow.
 - Prefer `evals/memory/run.py` for CI (deterministic, no network). Use this
   quality run before releases or prompt changes.
 

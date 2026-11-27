@@ -84,6 +84,32 @@ def _number_terms(text: str) -> set[str]:
     }
 
 
+_QUESTION_END = re.compile(
+    r"(?:吗|呢|么|是否|能否|可不可以|多少|几(?:天|个|件|台|吨|月|年)|[？?])\s*$"
+)
+
+
+def is_question_only(
+    fact: dict, *, user_text: str, tool_text: str = ""
+) -> bool:
+    """True when the fact's numbers only occur in a user question.
+
+    A confirmation from the assistant is not a tool result. "Can you deliver
+    in 20 days?" followed by "yes" must not become "lead time is 20 days".
+    """
+    if tool_text.strip():
+        return False
+    key = _number_terms(str(fact.get("content", "")))
+    if not key:
+        return False
+    sentences = [
+        sentence for sentence in re.split(r"(?<=[。！？!?；;\n])", user_text)
+        if sentence.strip()
+    ]
+    hits = [sentence for sentence in sentences if key & _term_set(sentence)]
+    return bool(hits) and all(_QUESTION_END.search(sentence.strip()) for sentence in hits)
+
+
 def restates(fact: dict, recalled_text: str) -> bool:
     """True when a numbered fact only repeats memory the turn already read.
 
@@ -147,7 +173,7 @@ _PROFILE_DETAIL = re.compile(
 
 _PROFILE_NOISE = {
     "用户", "主要", "负责", "品类", "方面", "相关", "进行", "使用",
-    "要求", "以后", "不要", "不",
+    "要求", "以后", "不要", "不", "采购", "所有", "只", "采用",
 }
 
 
@@ -159,6 +185,12 @@ def duplicates_profile(
     Profile blocks are already injected; writing the same preference as a
     separate fact doubles the prompt and makes deletion ambiguous.
     """
+    subject = str(fact.get("subject") or "")
+    category = str(fact.get("category") or "").lower()
+    # Supplier/part/price facts often share words with a business-context
+    # summary, but they are evidence, not duplicate profile prose.
+    if category in ("supplier", "part", "price", "policy") and not subject.startswith("用户"):
+        return False
     candidate = _tokens(str(fact.get("content", ""))) - _PROFILE_NOISE
     if len(candidate) < 3:
         return False
@@ -166,6 +198,8 @@ def duplicates_profile(
         other = _tokens(text) - _PROFILE_NOISE
         if not other:
             continue
+        if candidate <= other:
+            return True
         overlap = len(candidate & other)
         if overlap / len(candidate) >= threshold:
             return True

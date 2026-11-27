@@ -12,6 +12,7 @@ from erpflow.memory.filters import (
     is_high_impact,
     is_memory_state,
     is_ops_state,
+    is_question_only,
     is_transient,
     near_duplicate,
     restates,
@@ -88,9 +89,20 @@ def test_profile_duplicate_detection():
         {"content": "用户要求以后不要用英文回复，统一使用中文。"},
         ["要求统一使用中文回复"],
     )
-    # A new location/lead-time fact is not a profile duplicate.
+    assert duplicates_profile(
+        {"subject": "用户", "category": "policy",
+         "content": "用户要求所有采购结算只使用人民币。"},
+        ["结算币种为人民币"],
+    )
+    assert duplicates_profile(
+        {"subject": "用户", "category": "policy",
+         "content": "用户采用人民币结算。"},
+        ["主要采购精密齿轮和轴承，结算使用人民币。"],
+    )
+    # Supplier evidence is not profile prose even when it shares keywords.
     assert not duplicates_profile(
-        {"content": "华胜机械位于宁波北仑，常规交期 20 天。"},
+        {"subject": "华胜机械", "category": "supplier",
+         "content": "华胜机械位于宁波北仑，常规交期 20 天。"},
         ["涉及精密齿轮品类，供应商包括华胜机械（宁波北仑）。"],
     )
 
@@ -110,6 +122,22 @@ def test_assistant_only_and_profile_sanitizing():
     assert strip_high_impact("主要采购精密齿轮，结算用人民币") == "主要采购精密齿轮，结算用人民币"
     assert strip_profile_details("常用物料包括 M-1024 和 M-2048，规格均为 40Cr。") == ""
     assert strip_profile_details("主要采购精密齿轮和轴承") == "主要采购精密齿轮和轴承"
+
+
+def test_question_only_detection():
+    assert is_question_only(
+        {"content": "华胜的交期为20天。"},
+        user_text="华胜能在20天交期交货吗？",
+    )
+    assert not is_question_only(
+        {"content": "华胜的交期为20天。"},
+        user_text="华胜的交期是20天。",
+    )
+    assert not is_question_only(
+        {"content": "华胜的交期为20天。"},
+        user_text="能查一下华胜交期吗？",
+        tool_text="ERP supplier 华胜机械: lead_time=20 days",
+    )
 
 
 def test_drop_reason_returns_the_first_stage():

@@ -23,6 +23,7 @@ from .filters import (
     duplicates_profile,
     is_assistant_only,
     is_high_impact,
+    is_question_only,
     near_duplicate,
     strip_high_impact,
     strip_profile_details,
@@ -74,6 +75,9 @@ Rules:
 - Do not copy report/chart details into facts; keep the conclusion and let the
   artifact hold the details.
 - Skip chit-chat, one-offs and session-only state ("this time", "for now").
+- Keep one claim per fact. If a sentence mixes an ordinary fact with a price,
+  approval or payment detail, split them so only the sensitive claim is
+  reviewed.
 - A question, request, lookup or comparison is not a fact. Never infer
   "the user is interested in X" or "the user is looking for X" from a question.
 - Put preferences and profile details only in profile. Do not repeat the same
@@ -312,6 +316,11 @@ def distill(
             tool_text=tool_text,
         ):
             dropped["assistant_only"] = dropped.get("assistant_only", 0) + 1
+            continue
+        if is_question_only(
+            fact, user_text=user_text, tool_text=tool_text
+        ):
+            dropped["question_only"] = dropped.get("question_only", 0) + 1
             continue
         if duplicates_profile(fact, profile_texts):
             dropped["profile_duplicate"] = dropped.get("profile_duplicate", 0) + 1
