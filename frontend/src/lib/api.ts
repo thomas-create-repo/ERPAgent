@@ -303,3 +303,18 @@ export async function clearMemory(scope = "all"): Promise<void> {
   });
   if (!res.ok) throw new Error(`Memory clear failed: ${res.status}`);
 }
+
+export interface MemoryEvent {
+  id: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export async function getMemoryEvents(limit = 30): Promise<MemoryEvent[]> {
+  const res = await fetch(
+    `${BASE_URL}/memory/events?user_id=${USER_ID}&limit=${limit}`
+  );
+  if (!res.ok) throw new Error(`Memory events failed: ${res.status}`);
+  return res.json();
+}

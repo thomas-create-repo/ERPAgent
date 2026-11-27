@@ -78,6 +78,13 @@ class ClearIn(BaseModel):
     scope: str = "all"
 
 
+class MemoryEventOut(BaseModel):
+    id: int
+    kind: str
+    payload: dict
+    created_at: str
+
+
 def _store():
     store = get_memory_store()
     if store is None:
@@ -196,6 +203,18 @@ def delete_memory(
     if not keeper.delete_item(item_id):
         raise HTTPException(status_code=404, detail="记忆不存在")
     return {"success": True, "id": item_id}
+
+
+@router.get("/events", response_model=list[MemoryEventOut])
+def list_events(
+    user_id: str = Query(default="default_user"),
+    limit: int = Query(default=30, ge=1, le=200),
+):
+    store = _store()
+    fn = getattr(store, "list_events", None)
+    if not callable(fn):
+        return []
+    return [MemoryEventOut(**row) for row in fn(user_id, limit=limit)]
 
 
 @router.get("/review", response_model=list[ReviewOut])

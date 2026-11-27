@@ -8,9 +8,10 @@
 > 具体技术实现（Postgres 表结构、jieba 分词、FTS、触发器、worker、迁移）见
 > [`MEMORY_TECH_STACK.md`](./MEMORY_TECH_STACK.md)。
 >
-> 实现状态（2026-11-26）：M0–M3 已落地——Postgres schema / jieba / journal /
+> 实现状态（2026-11-27）：M0–M4 已落地——Postgres schema / jieba / journal /
 > worker / consolidation / filters / retrieval gate / 预算注入 / manage_memory /
-> `/api/memory` / 前端记忆面板。待做：memory eval 集、指标面板、多 worker 压测。
+> `/api/memory` / 前端记忆面板 / `evals/memory` 离线回归 / 整合事件面板。
+> 待做：真实模型质量评估、多 worker 压测、生产认证（当前 user_id 仍由调用方传入）。
 
 ---
 

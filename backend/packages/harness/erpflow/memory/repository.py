@@ -975,6 +975,26 @@ class PostgresMemoryRepository(BaseStore):
                 },
             )
 
+    def list_events(
+        self, user_id: str, limit: int = 50
+    ) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT id, kind, payload, created_at "
+                    f"FROM {self._schema}.memory_events "
+                    "WHERE user_id = :uid "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"uid": user_id, "limit": max(1, min(limit, 200))},
+            ).mappings().all()
+        out = []
+        for row in rows:
+            value = dict(row)
+            value["created_at"] = _iso(value.get("created_at"))
+            out.append(value)
+        return out
+
     def cleanup_journal(self, ttl_days: int = 14) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(

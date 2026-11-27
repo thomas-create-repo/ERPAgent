@@ -533,6 +533,11 @@ def test_memory_api_crud_and_review(repo, monkeypatch):
             "50 万" in i.content for i in keeper.list_items("semantic")
         )
 
+        repo.record_event(user, "consolidation", {"result": {"facts": 1}, "dropped": {}})
+        events = client.get("/api/memory/events", params={"user_id": user})
+        assert events.status_code == 200, events.text
+        assert events.json()[0]["kind"] == "consolidation"
+
         deleted = client.delete(f"/api/memory/{item.id}", params={"user_id": user})
         assert deleted.status_code == 200, deleted.text
         assert keeper.get_any(item.id) is None

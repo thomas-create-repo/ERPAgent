@@ -14,9 +14,11 @@ import {
   MemoryItem,
   MemoryListResponse,
   MemoryReview,
+  MemoryEvent,
   decideMemoryReview,
   deleteMemoryItem,
   getMemory,
+  getMemoryEvents,
   getMemoryReviews,
   searchMemory,
   updateMemoryItem,
@@ -216,14 +218,48 @@ function ReviewRow({
   );
 }
 
+function EventRow({ event }: { event: MemoryEvent }) {
+  const payload = event.payload || {};
+  const result = (payload.result || {}) as Record<string, unknown>;
+  const dropped = (payload.dropped || {}) as Record<string, unknown>;
+  const bits: string[] = [];
+  if (result.profile) bits.push(`画像 ${result.profile}`);
+  if (result.facts) bits.push(`事实 ${result.facts}`);
+  if (result.episode) bits.push("情节 1");
+  if (result.removed) bits.push(`失效 ${result.removed}`);
+  if (result.review) bits.push(`待确认 ${result.review}`);
+  const dropText = Object.entries(dropped)
+    .filter(([, value]) => Number(value) > 0)
+    .map(([key, value]) => `${key} ${value}`)
+    .join(" · ");
+
+  return (
+    <div className="py-2.5 border-b border-hairline last:border-b-0">
+      <div className="flex items-center gap-2">
+        <Badge>{event.kind}</Badge>
+        <span className="text-[11px] text-ink-3">
+          {bits.length > 0 ? bits.join(" · ") : "无新增"}
+        </span>
+        <span className="ml-auto font-mono text-[10px] text-ink-3 tnum">
+          {formatDate(event.created_at)}
+        </span>
+      </div>
+      {dropText ? (
+        <p className="mt-1 text-[11px] text-ink-3">过滤：{dropText}</p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function MemoryPanel() {
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState(false);
-  const [tab, setTab] = useState<"items" | "reviews">("items");
+  const [tab, setTab] = useState<"items" | "reviews" | "events">("items");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [data, setData] = useState<MemoryListResponse | null>(null);
   const [reviews, setReviews] = useState<MemoryReview[]>([]);
+  const [events, setEvents] = useState<MemoryEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -231,12 +267,14 @@ export default function MemoryPanel() {
     setLoading(true);
     setError("");
     try {
-      const [list, pending] = await Promise.all([
+      const [list, pending, eventRows] = await Promise.all([
         query.trim() ? searchMemory(query.trim()) : getMemory({ limit: 120 }),
         getMemoryReviews().catch(() => []),
+        getMemoryEvents().catch(() => []),
       ]);
       setData(list);
       setReviews(pending);
+      setEvents(eventRows);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "加载记忆失败");
     } finally {
@@ -344,6 +382,7 @@ export default function MemoryPanel() {
                 [
                   ["items", "记忆"],
                   ["reviews", `待确认${pending ? ` (${pending})` : ""}`],
+                  ["events", "整合记录"],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -409,13 +448,23 @@ export default function MemoryPanel() {
                     还没有记忆。对话几轮后，或直接说“记住……”，这里就会出现。
                   </p>
                 )
-              ) : reviews.length > 0 ? (
-                reviews.map((review) => (
-                  <ReviewRow key={review.id} review={review} onChanged={refresh} />
+              ) : tab === "reviews" ? (
+                reviews.length > 0 ? (
+                  reviews.map((review) => (
+                    <ReviewRow key={review.id} review={review} onChanged={refresh} />
+                  ))
+                ) : (
+                  <p className="text-[12px] text-ink-3 py-4">
+                    没有待确认的记忆。价格、审批、结算类事实会先出现在这里。
+                  </p>
+                )
+              ) : events.length > 0 ? (
+                events.map((event) => (
+                  <EventRow key={event.id} event={event} />
                 ))
               ) : (
                 <p className="text-[12px] text-ink-3 py-4">
-                  没有待确认的记忆。价格、审批、结算类事实会先出现在这里。
+                  还没有整合记录。每 6 轮对话或空闲后会出现。
                 </p>
               )}
             </div>
