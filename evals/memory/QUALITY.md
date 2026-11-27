@@ -121,6 +121,36 @@ runs passed. The jump is not from weakening labels until everything passed.
 - Prefer `evals/memory/run.py` for CI (deterministic, no network). Use this
   quality run before releases or prompt changes.
 
+## Full verification baseline
+
+Run after the final fixes:
+
+```text
+342 passed, 10 skipped, 9 subtests   full backend pytest suite
+39 passed                            memory V2 logic + tokenizer + Postgres
+40/40                                legacy memory suite
+23 passed                            Postgres memory suite after adding
+                                     concurrency/isolation/reopen/clear/reject
+11/11                                deterministic evals/memory/run.py
+35/35 × 3                            real-model quality_run.py
+tsc + next build                     frontend memory panel
+ruff check .                         whole backend, clean
+```
+
+The added Postgres tests cover:
+
+- 16 concurrent semantic writes to the same key → exactly one active version
+- 4 concurrent journal claimers → 20 rows claimed disjointly, no loss
+- two users with the same key → search/list isolation
+- repository reopen → memory survives a new engine/connection
+- journal cleanup → consolidated rows removed, pending row retained
+- API clear → only the target user is cleared, other users/reviews remain
+- API review reject → rejected fact is not activated
+
+A parallel full-suite run once hit the outer timeout while the frontend build and
+eval were running; rerunning the suite alone passed cleanly in 2.6 s. Treat that
+as environment contention, not a test failure.
+
 ## Extending
 
 Add a case to `quality_cases.py` with:

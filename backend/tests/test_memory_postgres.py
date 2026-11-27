@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -144,6 +145,142 @@ def test_journal_claim_is_disjoint_and_durable(repo):
     repo.mark_consolidated(user, list(ids))
     assert repo.pending_count(user) == 0
     assert repo.claim_journal(user, "worker-c", limit=10) == []
+
+
+def test_concurrent_semantic_upserts_keep_one_active(repo):
+    user = _user()
+
+    def write(index: int) -> None:
+        repo.upsert_semantic_atomic(
+            user,
+            "concurrent-key",
+            f"并发版本 {index}",
+            new_id=f"sem_concurrent_{index}",
+            subject="并发测试",
+            category="knowledge",
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(16)))
+
+    keeper = MemoryKeeper(repo, user)
+    items = [
+        item for item in keeper.list_items(SEMANTIC)
+        if item.key == "concurrent-key"
+    ]
+    active = [item for item in items if item.is_valid()]
+    assert len(items) == 16
+    assert len(active) == 1
+    assert sum(1 for item in items if item.invalidated_at) == 15
+
+
+def test_concurrent_journal_claims_are_disjoint(repo):
+    user = _user()
+    ids = {
+        repo.append_journal(
+            user_id=user,
+            thread_id="t-concurrent",
+            turn_index=index,
+            user_text=f"并发第 {index} 轮",
+            assistant_text="好的",
+        )
+        for index in range(20)
+    }
+
+    def drain(worker_id: str) -> list[str]:
+        claimed: list[str] = []
+        while True:
+            rows = repo.claim_journal(user, worker_id, limit=3)
+            if not rows:
+                return claimed
+            claimed.extend(str(row["id"]) for row in rows)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(drain, [f"worker-{i}" for i in range(4)]))
+
+    claimed_ids = [item for batch in results for item in batch]
+    assert len(claimed_ids) == len(set(claimed_ids)) == 20
+    assert set(claimed_ids) == ids
+    repo.mark_consolidated(user, claimed_ids)
+    assert repo.pending_count(user) == 0
+
+
+def test_postgres_user_isolation(repo):
+    user_a, user_b = _user(), _user()
+    keeper_a = MemoryKeeper(repo, user_a)
+    keeper_b = MemoryKeeper(repo, user_b)
+    keeper_a.upsert_semantic(
+        "same-key", "A 的机密交期是 20 天", subject="A 供应商",
+        category="supplier", confidence=0.9,
+    )
+    keeper_b.upsert_semantic(
+        "same-key", "B 的机密交期是 45 天", subject="B 供应商",
+        category="supplier", confidence=0.9,
+    )
+
+    hits_a = keeper_a.search("机密交期")
+    hits_b = keeper_b.search("机密交期")
+    assert [item.content for item, _ in hits_a] == ["A 的机密交期是 20 天"]
+    assert [item.content for item, _ in hits_b] == ["B 的机密交期是 45 天"]
+    assert all(item.subject == "A 供应商" for item, _ in hits_a)
+    assert all(item.subject == "B 供应商" for item, _ in hits_b)
+
+    assert all(row["user_id"] == user_a for row in repo.list_items(user_a))
+    assert all(row["user_id"] == user_b for row in repo.list_items(user_b))
+
+
+def test_memory_survives_repository_reopen(repo):
+    user = _user()
+    keeper = MemoryKeeper(repo, user)
+    item = keeper.upsert_semantic(
+        "fact:reopen", "华胜机械位于宁波北仑", subject="华胜机械",
+        category="supplier", confidence=0.9,
+    )
+    assert item is not None
+
+    reopened = PostgresMemoryRepository(url=DB_URL, schema=repo._schema)
+    try:
+        reloaded = MemoryKeeper(reopened, user).get_any(item.id)
+        assert reloaded is not None
+        assert reloaded.content == "华胜机械位于宁波北仑"
+        assert MemoryKeeper(reopened, user).search("华胜在哪")[0][0].id == item.id
+    finally:
+        reopened.close()
+
+
+def test_journal_cleanup_removes_only_consolidated_rows(repo):
+    user = _user()
+    consolidated = repo.append_journal(
+        user_id=user, thread_id="t-clean", turn_index=1,
+        user_text="已整合", assistant_text="好的",
+    )
+    pending = repo.append_journal(
+        user_id=user, thread_id="t-clean", turn_index=2,
+        user_text="未整合", assistant_text="好的",
+    )
+    repo.mark_consolidated(user, [consolidated])
+    with repo._engine.begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {repo._schema}.memory_journal "
+                "SET consolidated_at = now() - interval '20 days' "
+                "WHERE id = :id"
+            ),
+            {"id": consolidated},
+        )
+    assert repo.cleanup_journal(ttl_days=14) == 1
+    with repo._engine.connect() as conn:
+        remaining = {
+            str(row[0])
+            for row in conn.execute(
+                text(
+                    f"SELECT id FROM {repo._schema}.memory_journal "
+                    "WHERE user_id = :uid"
+                ),
+                {"uid": user},
+            )
+        }
+    assert remaining == {pending}
 
 
 def test_ttl_expired_item_is_not_retrieved(repo):
@@ -365,6 +502,8 @@ def test_worker_consumes_journal(repo, monkeypatch):
         lambda rows, keeper, config=None: payload,
     )
     worker = MemoryWorker(repo, MemoryConfig(consolidate_every=6))
+    # This module shares one schema; do not process journals left by other tests.
+    monkeypatch.setattr(repo, "pending_users", lambda limit=50: [user])
     assert worker.process_once(due_only=False) == 1
     assert repo.pending_count(user) == 0
 
@@ -541,3 +680,87 @@ def test_memory_api_crud_and_review(repo, monkeypatch):
         deleted = client.delete(f"/api/memory/{item.id}", params={"user_id": user})
         assert deleted.status_code == 200, deleted.text
         assert keeper.get_any(item.id) is None
+
+
+def test_memory_api_clear_is_user_scoped(repo, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.gateway.routers.memory as memory_router
+    from app.gateway.app import create_app
+
+    monkeypatch.setattr(memory_router, "get_memory_store", lambda: repo)
+    user_a, user_b = _user(), _user()
+    keeper_a = MemoryKeeper(repo, user_a)
+    keeper_b = MemoryKeeper(repo, user_b)
+    item_a = keeper_a.upsert_semantic(
+        "fact:clear-a", "A 的待清理记忆", subject="A", category="knowledge"
+    )
+    item_b = keeper_b.upsert_semantic(
+        "fact:clear-b", "B 的保留记忆", subject="B", category="knowledge"
+    )
+    repo.add_review(
+        user_a, "review:clear-a", "fact",
+        {"subject": "A", "content": "A 的待审核", "category": "price"},
+    )
+    repo.add_review(
+        user_b, "review:clear-b", "fact",
+        {"subject": "B", "content": "B 的保留审核", "category": "price"},
+    )
+
+    with TestClient(create_app()) as client:
+        before = client.get("/api/memory", params={"user_id": user_a})
+        assert before.status_code == 200
+        assert before.json()["stats"]["total"] >= 1
+
+        cleared = client.post(
+            "/api/memory/clear",
+            json={"user_id": user_a, "scope": "all"},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["deleted"]["memory_items"] >= 1
+
+        after_a = client.get("/api/memory", params={"user_id": user_a})
+        after_b = client.get("/api/memory", params={"user_id": user_b})
+        assert after_a.status_code == 200
+        assert after_b.status_code == 200
+        assert after_a.json()["items"] == []
+        assert any(row["id"] == item_b.id for row in after_b.json()["items"])
+
+        reviews_a = client.get("/api/memory/review", params={"user_id": user_a})
+        reviews_b = client.get("/api/memory/review", params={"user_id": user_b})
+        assert reviews_a.json() == []
+        assert len(reviews_b.json()) == 1
+        assert keeper_a.get_any(item_a.id) is None
+        assert keeper_b.get_any(item_b.id) is not None
+
+
+def test_memory_api_reject_review(repo, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.gateway.routers.memory as memory_router
+    from app.gateway.app import create_app
+
+    monkeypatch.setattr(memory_router, "get_memory_store", lambda: repo)
+    user = _user()
+    repo.add_review(
+        user, "review:reject", "fact",
+        {"subject": "用户", "content": "审批额度改成 99 万", "category": "policy"},
+    )
+
+    with TestClient(create_app()) as client:
+        pending = client.get("/api/memory/review", params={"user_id": user})
+        assert pending.status_code == 200
+        review_id = pending.json()[0]["id"]
+        rejected = client.post(
+            f"/api/memory/review/{review_id}",
+            json={"user_id": user, "action": "reject"},
+        )
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json()["status"] == "rejected"
+        assert client.get("/api/memory/review", params={"user_id": user}).json() == []
+        assert not any(
+            "99 万" in item.content
+            for item in MemoryKeeper(repo, user).list_items("semantic")
+        )
+        rejected_rows = repo.list_reviews(user, status="rejected")
+        assert len(rejected_rows) == 1

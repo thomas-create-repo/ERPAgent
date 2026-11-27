@@ -154,7 +154,7 @@ class _PinnedNetworkBackend(httpcore.SyncBackend):
             for option in options:
                 sock.setsockopt(*option)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except (socket.timeout, OSError) as exc:
+        except (TimeoutError, OSError) as exc:
             raise httpcore.ConnectError(str(exc)) from exc
         # 私有 API 仅用于构造 httpcore 的 NetworkStream；接口稳定，必要时可替换。
         from httpcore._backends.sync import SyncStream
