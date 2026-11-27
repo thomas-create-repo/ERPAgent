@@ -158,6 +158,56 @@ class MemoryKeeper:
         value = getattr(raw, "value", None)
         return MemoryItem.from_dict(value) if isinstance(value, dict) else None
 
+    def get_any(self, item_id: str) -> MemoryItem | None:
+        """按 id 跨类型取一条（管理/编辑用）。"""
+        fn = getattr(self._store, "get_item", None)
+        if callable(fn):
+            try:
+                data = fn(self.user_id, item_id)
+            except Exception:
+                return None
+            return MemoryItem.from_dict(data) if isinstance(data, dict) else None
+        for memory_type in (SEMANTIC, EPISODIC, PROCEDURAL):
+            item = self.get(memory_type, item_id)
+            if item is not None:
+                return item
+        return None
+
+    def update_item(self, item_id: str, **fields) -> MemoryItem | None:
+        """用户/Agent 纠错：只改内容字段，不动双时态历史。"""
+        fn = getattr(self._store, "update_item", None)
+        if callable(fn):
+            try:
+                data = fn(self.user_id, item_id, fields)
+            except Exception:
+                return None
+            return MemoryItem.from_dict(data) if isinstance(data, dict) else None
+        item = self.get_any(item_id)
+        if item is None:
+            return None
+        for key in ("content", "summary", "subject", "category"):
+            if fields.get(key) is not None:
+                setattr(item, key, str(fields[key]))
+        if fields.get("pinned") is not None:
+            item.pinned = bool(fields["pinned"])
+        if fields.get("confidence") is not None:
+            item.confidence = float(fields["confidence"])
+        return self.put(item)
+
+    def delete_item(self, item_id: str) -> bool:
+        """用户明确“忘掉”时硬删除；系统冲突仍走 invalidate。"""
+        fn = getattr(self._store, "delete_item", None)
+        if callable(fn):
+            try:
+                return bool(fn(self.user_id, item_id))
+            except Exception:
+                return False
+        item = self.get_any(item_id)
+        if item is None:
+            return False
+        self.delete(item)
+        return True
+
     def delete(self, item: MemoryItem) -> None:
         if not self.available or item is None:
             return

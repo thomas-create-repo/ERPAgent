@@ -94,3 +94,103 @@ def remember(content: str, key: str = "", memory_type: str = "semantic") -> str:
         return f"已记住（{normalized}）：{content}"
     except Exception as exc:
         return f"写入记忆失败: {exc}"
+
+
+@tool
+def manage_memory(
+    action: str,
+    kind: str = "fact",
+    memory_id: str = "",
+    query: str = "",
+    content: str = "",
+    subject: str = "",
+    category: str = "",
+) -> str:
+    """查看、纠错或删除用户的长期记忆。
+
+    当用户说“记错了”“不是这样”“把这个忘掉”“我之前说过什么”时使用。
+    修改/删除前**必须先 search 拿到 memory_id**，不要凭内容猜 id。
+
+    Args:
+        action: search / update / delete
+        kind: fact（语义事实/偏好，默认）、rule（经验）或 episode（情节）
+        memory_id: update / delete 时必填，来自 search 结果里的 id
+        query: search 的关键词；留空则列出最近记忆
+        content: update 时的新内容
+        subject: update 时的新主体（可选）
+        category: update 时的新分类（可选）
+
+    Returns:
+        搜索结果列表或操作结果。
+    """
+    store = get_current_memory_store() or get_current_store()
+    if store is None:
+        return "当前没有可用的持久化 Store，无法管理记忆。"
+
+    action = (action or "").strip().lower()
+    kind = (kind or "fact").strip().lower()
+    type_map = {
+        "fact": SEMANTIC,
+        "semantic": SEMANTIC,
+        "rule": PROCEDURAL,
+        "procedural": PROCEDURAL,
+        "episode": EPISODIC,
+        "episodic": EPISODIC,
+    }
+    memory_type = type_map.get(kind)
+    if memory_type is None:
+        return f"不支持的 kind: {kind}（可选 fact / rule / episode）"
+
+    user_id = get_current_user_id()
+    keeper = MemoryKeeper(store, user_id, DEFAULT_MEMORY_CONFIG)
+
+    def line(item) -> str:
+        body = (item.summary or item.content or "").strip().replace("\n", " ")
+        if len(body) > 180:
+            body = body[:179] + "…"
+        stamp = (item.created_at or "")[:10]
+        return (
+            f"#{item.id} [{item.type}/{item.category or '-'}] "
+            f"{item.subject or '-'}｜{stamp}｜{body}"
+        )
+
+    try:
+        if action == "search":
+            if query.strip():
+                hits = keeper.search(
+                    query, k=8, types=[memory_type], touch=False
+                )
+                items = [item for item, _ in hits]
+            else:
+                items = [
+                    item for item in keeper.list_items(memory_type, limit=20)
+                    if item.is_valid()
+                ]
+            if not items:
+                return "没有找到匹配的记忆。"
+            return "匹配的记忆：\n" + "\n".join(line(item) for item in items)
+
+        if action == "update":
+            if not memory_id:
+                return "update 需要 memory_id，请先 search 拿到 id。"
+            fields = {
+                key: value for key, value in {
+                    "content": content.strip() or None,
+                    "subject": subject.strip() or None,
+                    "category": category.strip() or None,
+                }.items() if value is not None
+            }
+            if not fields:
+                return "update 至少需要 content / subject / category 之一。"
+            item = keeper.update_item(memory_id, **fields)
+            return "已更新。" + ("\n" + line(item) if item else "")
+
+        if action == "delete":
+            if not memory_id:
+                return "delete 需要 memory_id，请先 search 拿到 id。"
+            ok = keeper.delete_item(memory_id)
+            return "已删除该记忆。" if ok else f"没有找到 id 为 {memory_id} 的记忆。"
+
+        return "action 必须是 search / update / delete。"
+    except Exception as exc:
+        return f"管理记忆失败: {exc}"

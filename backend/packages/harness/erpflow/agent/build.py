@@ -159,8 +159,8 @@ def create_main_agent(
 
     # 三层记忆：COLD 层按需检索 + 显式写入（WARM 层已在系统提示词里常驻注入）
     if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
-        from ..tools.memory_tools import read_memory, remember
-        custom_tools.extend([read_memory, remember])
+        from ..tools.memory_tools import manage_memory, read_memory, remember
+        custom_tools.extend([read_memory, remember, manage_memory])
     all_tools = mcp_tools + custom_tools
 
     # Prompt disclosure is independent from physical sandbox file synchronization.

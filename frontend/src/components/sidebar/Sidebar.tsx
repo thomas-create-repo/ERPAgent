@@ -6,6 +6,7 @@ import NewChatButton from "./NewChatButton";
 import SearchBox from "./SearchBox";
 import HistoryList from "./HistoryList";
 import McpPanel from "@/components/mcp/McpPanel";
+import MemoryPanel from "@/components/memory/MemoryPanel";
 
 interface Props {
   conversations: Conversation[];
@@ -85,6 +86,7 @@ export default function Sidebar({
           onDelete={onDeleteThread}
         />
 
+        <MemoryPanel />
         <McpPanel />
       </aside>
     </>

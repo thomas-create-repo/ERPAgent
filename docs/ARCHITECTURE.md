@@ -55,7 +55,8 @@ ERP 后端 (:8081)
 - **23 个 ERP 工具**（MCP，默认进程内）：供应商 5、零部件 5、订单 7、库存 6
 - **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务，格式见 README
 - **自定义工具**：chart_generator（26 种图表）、web_search（DeepSeek Responses API）、web_fetch、install_skill、list_user_skills、request_order_info、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report
-- **记忆工具**：read_memory、remember（`MEMORY_TOOLS_ENABLED=false` 时不注册）
+- **记忆工具**：read_memory、remember、manage_memory（`MEMORY_TOOLS_ENABLED=false` 时不注册）
+- **记忆管理 API**：`/api/memory`（列表 / 搜索 / 修正 / 删除 / 审核 / 清空）
 - **技能读取**：list_skills / read_skill / read_skill_resource（渐进披露）
 
 启动日志会打印实际数量，含外部 MCP 时典型值为 `45 MCP + 11 custom + 3 skill readers = 59`。

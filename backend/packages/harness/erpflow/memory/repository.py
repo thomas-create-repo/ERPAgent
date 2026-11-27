@@ -556,6 +556,223 @@ class PostgresMemoryRepository(BaseStore):
         return result
 
     # ============================================================
+    # Management / UI
+    # ============================================================
+
+    def list_items(
+        self,
+        user_id: str,
+        *,
+        memory_type: str | None = None,
+        category: str | None = None,
+        include_invalid: bool = False,
+        include_expired: bool = False,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[dict]:
+        where = ["user_id = :uid"]
+        params: dict[str, Any] = {
+            "uid": user_id,
+            "limit": max(1, min(int(limit), 1000)),
+            "offset": max(0, int(offset)),
+        }
+        if memory_type:
+            where.append("type = :mtype")
+            params["mtype"] = memory_type
+        if category:
+            where.append("category = :category")
+            params["category"] = category
+        if not include_invalid:
+            where.append("invalidated_at IS NULL")
+        if not include_expired:
+            where.append(
+                "(ttl_days IS NULL OR created_at + "
+                "make_interval(days => ttl_days) > now())"
+            )
+        sql = (
+            f"SELECT * FROM {self._schema}.memory_items "
+            "WHERE " + " AND ".join(where) +
+            " ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(text(sql), params).mappings().all()
+        return [self._row_value(row) for row in rows]
+
+    def get_item(self, user_id: str, item_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    f"SELECT * FROM {self._schema}.memory_items "
+                    "WHERE user_id = :uid AND id = :id"
+                ),
+                {"uid": user_id, "id": item_id},
+            ).mappings().first()
+        return self._row_value(row) if row else None
+
+    def update_item(
+        self, user_id: str, item_id: str, fields: dict[str, Any]
+    ) -> dict | None:
+        current = self.get_item(user_id, item_id)
+        if current is None:
+            return None
+        for key in ("content", "summary", "subject", "category"):
+            if fields.get(key) is not None:
+                current[key] = str(fields[key])
+        for key in ("confidence", "pinned", "ttl_days"):
+            if fields.get(key) is not None:
+                current[key] = fields[key]
+        memory_type = str(current.get("type") or "semantic")
+        self._put_memory(user_id, memory_type, item_id, current)
+        return self.get_item(user_id, item_id)
+
+    def delete_item(self, user_id: str, item_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    f"DELETE FROM {self._schema}.memory_items "
+                    "WHERE user_id = :uid AND id = :id"
+                ),
+                {"uid": user_id, "id": item_id},
+            )
+        return bool(result.rowcount)
+
+    def list_reviews(
+        self, user_id: str, status: str = "pending", limit: int = 100
+    ) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT * FROM {self._schema}.memory_review "
+                    "WHERE user_id = :uid AND status = :status "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"uid": user_id, "status": status, "limit": limit},
+            ).mappings().all()
+        out = []
+        for row in rows:
+            value = dict(row)
+            value["created_at"] = _iso(value.get("created_at"))
+            value["reviewed_at"] = (
+                _iso(value.get("reviewed_at")) if value.get("reviewed_at") else None
+            )
+            out.append(value)
+        return out
+
+    def mark_review(
+        self,
+        user_id: str,
+        review_id: int,
+        status: str,
+        reviewer: str = "user",
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    f"UPDATE {self._schema}.memory_review "
+                    "SET status = :status, reviewed_at = now(), "
+                    "    reviewer = :reviewer "
+                    "WHERE id = :id AND user_id = :uid AND status = 'pending'"
+                ),
+                {
+                    "id": review_id, "uid": user_id,
+                    "status": status, "reviewer": reviewer,
+                },
+            )
+        return bool(result.rowcount)
+
+    def stats(self, user_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            by_type = {
+                row[0]: row[1]
+                for row in conn.execute(
+                    text(
+                        f"SELECT type, count(*) FROM {self._schema}.memory_items "
+                        "WHERE user_id = :uid AND invalidated_at IS NULL "
+                        "GROUP BY type"
+                    ),
+                    {"uid": user_id},
+                )
+            }
+            pending_reviews = conn.execute(
+                text(
+                    f"SELECT count(*) FROM {self._schema}.memory_review "
+                    "WHERE user_id = :uid AND status = 'pending'"
+                ),
+                {"uid": user_id},
+            ).scalar()
+            journal_pending = conn.execute(
+                text(
+                    f"SELECT count(*) FROM {self._schema}.memory_journal "
+                    "WHERE user_id = :uid AND consolidated = FALSE"
+                ),
+                {"uid": user_id},
+            ).scalar()
+            revision = conn.execute(
+                text(
+                    f"SELECT revision FROM {self._schema}.memory_meta "
+                    "WHERE user_id = :uid"
+                ),
+                {"uid": user_id},
+            ).scalar()
+        return {
+            "by_type": by_type,
+            "total": sum(by_type.values()),
+            "pending_reviews": int(pending_reviews or 0),
+            "journal_pending": int(journal_pending or 0),
+            "revision": int(revision or 0),
+        }
+
+    def clear_user(self, user_id: str, scope: str = "all") -> dict[str, int]:
+        scope = (scope or "all").lower()
+        deleted: dict[str, int] = {}
+        with self._engine.begin() as conn:
+            if scope in ("all", "journal"):
+                deleted["journal"] = conn.execute(
+                    text(
+                        f"DELETE FROM {self._schema}.memory_journal "
+                        "WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id},
+                ).rowcount or 0
+            if scope == "all":
+                for table in (
+                    "memory_items", "memory_review", "memory_events",
+                    "memory_item_history", "memory_meta",
+                ):
+                    deleted[table] = conn.execute(
+                        text(
+                            f"DELETE FROM {self._schema}.{table} "
+                            "WHERE user_id = :uid"
+                        ),
+                        {"uid": user_id},
+                    ).rowcount or 0
+            elif scope == "episodic":
+                deleted["episodic"] = conn.execute(
+                    text(
+                        f"DELETE FROM {self._schema}.memory_items "
+                        "WHERE user_id = :uid AND type = 'episodic'"
+                    ),
+                    {"uid": user_id},
+                ).rowcount or 0
+            elif scope == "semantic":
+                deleted["semantic"] = conn.execute(
+                    text(
+                        f"DELETE FROM {self._schema}.memory_items "
+                        "WHERE user_id = :uid AND type = 'semantic'"
+                    ),
+                    {"uid": user_id},
+                ).rowcount or 0
+            elif scope == "review":
+                deleted["review"] = conn.execute(
+                    text(
+                        f"DELETE FROM {self._schema}.memory_review "
+                        "WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id},
+                ).rowcount or 0
+        return deleted
+
+    # ============================================================
     # Journal / worker
     # ============================================================
 

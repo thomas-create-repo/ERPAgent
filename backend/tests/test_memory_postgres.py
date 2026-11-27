@@ -445,3 +445,94 @@ def test_retrieval_middleware_injects_pinned_and_retrieved(repo, monkeypatch):
     assert WARM_MEMORY_SLOT not in prompt
     assert "审批额度" in prompt
     assert "华胜" in prompt
+
+
+def test_manage_memory_tool_search_update_delete(repo):
+    from erpflow.runtime_context import bind_runtime, reset_runtime
+    from erpflow.tools.memory_tools import manage_memory
+
+    user = _user()
+    keeper = MemoryKeeper(repo, user)
+    item = keeper.upsert_semantic(
+        "fact:huasheng", "华胜机械位于宁波",
+        subject="华胜机械", category="supplier", confidence=0.9,
+    )
+    assert item is not None
+
+    tokens = bind_runtime(user, repo, repo)
+    try:
+        found = manage_memory.invoke(
+            {"action": "search", "kind": "fact", "query": "华胜"}
+        )
+        assert item.id in found
+
+        updated = manage_memory.invoke({
+            "action": "update",
+            "kind": "fact",
+            "memory_id": item.id,
+            "content": "华胜机械位于宁波北仑区",
+            "subject": "华胜机械",
+        })
+        assert "已更新" in updated
+        assert "北仑" in (keeper.get_any(item.id).content)
+
+        deleted = manage_memory.invoke({
+            "action": "delete",
+            "kind": "fact",
+            "memory_id": item.id,
+        })
+        assert "已删除" in deleted
+        assert keeper.get_any(item.id) is None
+    finally:
+        reset_runtime(tokens)
+
+
+def test_memory_api_crud_and_review(repo, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.gateway.routers.memory as memory_router
+    from app.gateway.app import create_app
+
+    monkeypatch.setattr(memory_router, "get_memory_store", lambda: repo)
+    user = _user()
+    keeper = MemoryKeeper(repo, user)
+    item = keeper.upsert_semantic(
+        "fact:api", "华胜机械位于宁波",
+        subject="华胜机械", category="supplier", confidence=0.9,
+    )
+    assert item is not None
+
+    with TestClient(create_app()) as client:
+        listed = client.get("/api/memory", params={"user_id": user})
+        assert listed.status_code == 200, listed.text
+        assert any(row["id"] == item.id for row in listed.json()["items"])
+
+        patched = client.patch(
+            f"/api/memory/{item.id}",
+            json={"user_id": user, "content": "华胜机械位于北仑"},
+        )
+        assert patched.status_code == 200, patched.text
+        assert "北仑" in patched.json()["content"]
+
+        # queue a high-impact fact for review
+        repo.add_review(
+            user, "review:1", "fact",
+            {"subject": "用户", "content": "审批额度改成 50 万",
+             "category": "policy", "confidence": 0.9},
+        )
+        reviews = client.get("/api/memory/review", params={"user_id": user})
+        assert reviews.status_code == 200, reviews.text
+        review_id = reviews.json()[0]["id"]
+        approved = client.post(
+            f"/api/memory/review/{review_id}",
+            json={"user_id": user, "action": "approve"},
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "approved"
+        assert any(
+            "50 万" in i.content for i in keeper.list_items("semantic")
+        )
+
+        deleted = client.delete(f"/api/memory/{item.id}", params={"user_id": user})
+        assert deleted.status_code == 200, deleted.text
+        assert keeper.get_any(item.id) is None
