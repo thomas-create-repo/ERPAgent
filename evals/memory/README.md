@@ -31,3 +31,18 @@ Covered:
 | `duplicate` | same fact stored twice keeps one active version |
 
 Add a case in `dataset.py` and a branch in `run.py` when you add a new rule.
+
+## Real-model quality run
+
+`quality_run.py` calls the configured non-thinking LLM through `distill`, writes
+the result to a throwaway Postgres schema, and reports precision/recall, review
+routing, false-memory rate, contradiction handling, retrieval hits and latency.
+
+```bash
+PYTHONPATH=backend/packages/harness \
+  backend/.venv/bin/python evals/memory/quality_run.py \
+  --out /tmp/memory-quality-report.json
+```
+
+This is a release/prompt-change check, not the CI gate. See
+[`QUALITY.md`](QUALITY.md) for the latest result, findings and caveats.

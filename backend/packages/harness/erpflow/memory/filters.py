@@ -19,7 +19,8 @@ _OPS_STATE = re.compile(
     r"rate[- ]?limit|限流|配额|insufficient|"
     r"/mnt/user-data|<uploaded_files>|uploaded_files|"
     r"tool\s*(?:error|timeout|failed)|调用失败|连接超时|"
-    r"超时\s*(?:失败|中断|退出)|执行失败|未生成",
+    r"超时\s*(?:失败|中断|退出)|执行失败|未生成|"
+    r"用户(?:正在)?(?:关注|查询|查看|跟踪)|正在(?:查询|查找|关注|跟踪)",
     re.IGNORECASE,
 )
 
@@ -39,12 +40,11 @@ _TRANSIENT = re.compile(
 )
 
 _HIGH_IMPACT = re.compile(
-    r"价格|报价|单价|折扣|结算|付款|账期|审批|额度|黑名单|禁用|"
+    r"价格|报价|单价|折扣|账期|审批|额度|黑名单|禁用|"
+    r"结算(?:方式|账期|周期|条件|条款)|付款(?:方式|账期|周期|条件|条款)|"
     r"\bprice\b|\bdiscount\b|\bpayment\b|\bcredit\s*limit\b|\bblacklist\b",
     re.IGNORECASE,
 )
-
-_WORD_RE = re.compile(r"[\w$'.,%-]+", re.UNICODE)
 
 
 def is_ops_state(fact: dict) -> bool:
@@ -64,43 +64,124 @@ def is_transient(fact: dict) -> bool:
 
 def is_high_impact(fact: dict) -> bool:
     category = str(fact.get("category") or "").lower()
-    if category in ("price", "policy"):
+    if category == "price":
         return True
+    # "policy" is a broad LLM label; a decision or preference is not high
+    # impact unless its text actually names a price/approval/payment term.
     text = f"{fact.get('subject', '')} {fact.get('content', '')}"
     return _HIGH_IMPACT.search(text) is not None
 
 
-def _words(text: str) -> set[str]:
-    """Normalize names/numbers/dates so '$10M,' and '10m' compare equal."""
-    text = re.sub(r"\\[nrt]", " ", text or "")
-    text = text.replace("\\u2019", "'").replace("\u2019", "'")
-    found: set[str] = set()
-    for word in _WORD_RE.findall(text):
-        word = word.strip("'.,-").lstrip("$").lower()
-        word = word.removesuffix("'s")
-        if word:
-            found.add(word)
-    return found
+def _term_set(text: str) -> set[str]:
+    """jieba terms, including the CJK bigrams used by the FTS index."""
+    return set(index_terms(text).split())
+
+
+def _number_terms(text: str) -> set[str]:
+    return {
+        term for term in _term_set(text)
+        if any(character.isdigit() for character in term)
+    }
 
 
 def restates(fact: dict, recalled_text: str) -> bool:
-    """True when a fact only repeats memory the turn already read.
+    """True when a numbered fact only repeats memory the turn already read.
 
-    Like waku: only facts that carry a number/date are dropped this way. A
-    Chinese fact without numbers is never dropped here; near-duplicate
-    detection below handles rewording.
+    Chinese has no spaces, so the old word-regex used to miss "交期为20天".
+    Use the same jieba terms as search; only facts carrying a number/date are
+    dropped here, and near-duplicate detection handles number-free rewording.
     """
     if not recalled_text:
         return False
-    content = str(fact.get("content", ""))
-    key = _words(
-        " ".join(
-            w for w in content.split()
-            if any(c.isupper() or c.isdigit() for c in w)
-        )
+    key = _number_terms(str(fact.get("content", "")))
+    return bool(key) and key <= _term_set(recalled_text)
+
+
+def is_assistant_only(
+    fact: dict,
+    *,
+    user_text: str,
+    assistant_text: str,
+    tool_text: str = "",
+) -> bool:
+    """Reject a fact whose only numeric/date evidence is the assistant's prose.
+
+    This is deliberately narrower than full attribution: it only targets
+    numbers (quotes, report counts, dates) that appear in the assistant answer
+    and not in the user message or a tool result.
+    """
+    key = _number_terms(
+        f"{fact.get('subject', '')} {fact.get('content', '')}"
     )
-    has_number = any(w and w[0].isdigit() for w in key)
-    return has_number and key <= _words(recalled_text)
+    if not key or not assistant_text:
+        return False
+    source_terms = _term_set(f"{user_text} {tool_text}")
+    if key & source_terms:
+        return False
+    return bool(key & _term_set(assistant_text))
+
+
+def strip_high_impact(text: str) -> str:
+    """Remove price/policy clauses from a profile summary.
+
+    Profile blocks are pinned and bypass the review queue, so approval limits
+    or prices must stay in facts where `is_high_impact` can route them to
+    human review.
+    """
+    text = (text or "").strip()
+    if not text or not _HIGH_IMPACT.search(text):
+        return text
+    parts = re.split(r"(?<=[，,。；;！!？?\n])", text)
+    kept = [part for part in parts if not _HIGH_IMPACT.search(part)]
+    return "".join(kept).strip(" \t，,。；;！!？?\n")
+
+
+_PROFILE_DETAIL = re.compile(
+    r"\b[A-Za-z]{1,6}[-_]?\d{2,}\b|"
+    r"\b\d+Cr\b|"
+    r"位于|地址|坐落|"
+    r"\b(?:19|20)\d{2}[-/年]\d{1,2}|"
+    r"\d+\s*(?:件|台|吨|个|套|天|周|月|年)\b",
+    re.IGNORECASE,
+)
+
+_PROFILE_NOISE = {
+    "用户", "主要", "负责", "品类", "方面", "相关", "进行", "使用",
+    "要求", "以后", "不要", "不",
+}
+
+
+def duplicates_profile(
+    fact: dict, profile_texts: list[str], threshold: float = 0.9
+) -> bool:
+    """True when a fact just repeats a profile/working-style summary.
+
+    Profile blocks are already injected; writing the same preference as a
+    separate fact doubles the prompt and makes deletion ambiguous.
+    """
+    candidate = _tokens(str(fact.get("content", ""))) - _PROFILE_NOISE
+    if len(candidate) < 3:
+        return False
+    for text in profile_texts:
+        other = _tokens(text) - _PROFILE_NOISE
+        if not other:
+            continue
+        overlap = len(candidate & other)
+        if overlap / len(candidate) >= threshold:
+            return True
+        if overlap / len(candidate | other) >= 0.7:
+            return True
+    return False
+
+
+def strip_profile_details(text: str) -> str:
+    """Keep profile high-level: no part numbers, addresses, dates or quantities."""
+    text = (text or "").strip()
+    if not text or not _PROFILE_DETAIL.search(text):
+        return text
+    parts = re.split(r"(?<=[，,。；;！!？?\n])", text)
+    kept = [part for part in parts if not _PROFILE_DETAIL.search(part)]
+    return "".join(kept).strip(" \t，,。；;！!？?\n")
 
 
 def is_artifact_duplicate(fact: dict, artifact_text: str) -> bool:

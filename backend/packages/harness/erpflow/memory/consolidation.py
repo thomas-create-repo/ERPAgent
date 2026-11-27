@@ -11,13 +11,22 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 from typing import Any
 
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .filters import drop_reason, is_high_impact, near_duplicate
+from .filters import (
+    drop_reason,
+    duplicates_profile,
+    is_assistant_only,
+    is_high_impact,
+    near_duplicate,
+    strip_high_impact,
+    strip_profile_details,
+)
 from .types import SEMANTIC, utcnow
 
 log = logging.getLogger("erpflow.memory")
@@ -65,7 +74,20 @@ Rules:
 - Do not copy report/chart details into facts; keep the conclusion and let the
   artifact hold the details.
 - Skip chit-chat, one-offs and session-only state ("this time", "for now").
+- A question, request, lookup or comparison is not a fact. Never infer
+  "the user is interested in X" or "the user is looking for X" from a question.
+- Put preferences and profile details only in profile. Do not repeat the same
+  preference, role or category as a fact.
+- Never put prices, quotes, approval limits, payment/settlement terms or
+  blacklist decisions in profile; those belong in facts so they can be reviewed.
+- Profile is a high-level, durable summary only. Do not put part numbers,
+  specifications, supplier addresses, quantities or dates in profile; put those
+  details in facts.
 - Preserve proper nouns, supplier names, part numbers and numbers exactly.
+- Write every profile summary, fact and episode in the same language as the
+  USER. If the user writes Chinese, output Chinese; do not translate supplier
+  names, addresses, part numbers, units, currencies or dates. JSON keys stay
+  English.
 - If there is nothing worth keeping, return noUpdate=true.
 
 Reply with ONLY this JSON:
@@ -130,6 +152,25 @@ def _conversation(rows: list[dict]) -> str:
         if note:
             lines.append(f"Tool note: {note}")
     return "\n\n".join(lines)
+
+
+# Tool notes contain both source-of-truth results (ERP lookups) and artifact
+# metadata. Only the latter should suppress facts; treating every tool note as
+# an artifact made "subject appears in tool output" drop confirmed facts.
+_ARTIFACT_LINE = re.compile(
+    r"(?:\bartifact\b|artifact:|附件|报告已生成|"
+    r"\.(?:xlsx|pdf|docx|pptx|csv|png|jpe?g)\b)",
+    re.IGNORECASE,
+)
+
+
+def _artifact_text(rows: list[dict]) -> str:
+    lines: list[str] = []
+    for row in rows:
+        for line in str(row.get("tool_notes") or "").splitlines():
+            if _ARTIFACT_LINE.search(line):
+                lines.append(line)
+    return "\n".join(lines)
 
 
 def _snapshot(keeper, now: datetime | None = None) -> tuple[str, str]:
@@ -240,8 +281,17 @@ def distill(
 
     payload = _normalize(data)
     recalled = "\n".join(str(r.get("recalled_text") or "") for r in rows)
-    artifacts = "\n".join(str(r.get("tool_notes") or "") for r in rows)
+    artifacts = _artifact_text(rows)
+    user_text = "\n".join(str(r.get("user_text") or "") for r in rows)
+    assistant_text = "\n".join(str(r.get("assistant_text") or "") for r in rows)
+    tool_text = "\n".join(str(r.get("tool_notes") or "") for r in rows)
     existing = _existing_facts(keeper, now)
+    profile_texts = [profile_text]
+    profile_texts.extend(
+        block.get("summary", "")
+        for block in (payload.get("profile") or {}).values()
+        if block.get("shouldUpdate") and block.get("summary")
+    )
 
     kept: list[dict] = []
     review: list[dict] = []
@@ -254,6 +304,17 @@ def distill(
         reason = drop_reason(fact, recalled_text=recalled, artifact_text=artifacts)
         if reason:
             dropped[reason] = dropped.get(reason, 0) + 1
+            continue
+        if is_assistant_only(
+            fact,
+            user_text=user_text,
+            assistant_text=assistant_text,
+            tool_text=tool_text,
+        ):
+            dropped["assistant_only"] = dropped.get("assistant_only", 0) + 1
+            continue
+        if duplicates_profile(fact, profile_texts):
+            dropped["profile_duplicate"] = dropped.get("profile_duplicate", 0) + 1
             continue
         if near_duplicate(fact, existing):
             dropped["near_duplicate"] = dropped.get("near_duplicate", 0) + 1
@@ -277,9 +338,15 @@ def _normalize(data: dict) -> dict[str, Any]:
         for section in _PROFILE_SECTIONS:
             block = raw_profile.get(section)
             if isinstance(block, dict):
+                summary = strip_profile_details(
+                    strip_high_impact(
+                        str(block.get("summary") or "").strip()
+                    )
+                )
                 profile[section] = {
-                    "summary": str(block.get("summary") or "").strip(),
-                    "shouldUpdate": bool(block.get("shouldUpdate", False)),
+                    "summary": summary,
+                    "shouldUpdate": bool(block.get("shouldUpdate", False))
+                    and bool(summary),
                 }
 
     facts: list[dict] = []
