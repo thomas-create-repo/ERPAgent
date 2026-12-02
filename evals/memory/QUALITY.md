@@ -11,6 +11,7 @@ deterministic `run.py` CI gate.
   including multi-turn, self-correction, question-only, prompt injection,
   negation, mixed review, profile role update and stale-tool contradiction)
 - Storage: throwaway `agent_memory_quality_*` schema; dropped after the run
+- Prompt/rule source: `backend/packages/harness/erpflow/memory/memory.toml`
 - No real user data and no API keys are written to the report
 
 ```bash
@@ -37,9 +38,9 @@ Final three consecutive runs: **36/36 cases passed** each time.
 | Contradiction handling | 4/4 |
 | Retrieval hit after write | 6/6 |
 | LLM fallbacks | 0 |
-| Avg latency | 1.33–1.35 s |
-| p95 latency | 1.75–1.83 s |
-| Max latency | 1.99–2.32 s |
+| Avg latency | 1.27–1.35 s |
+| p95 latency | 1.82–1.98 s |
+| Max latency | 2.30–3.97 s |
 
 The first 23-case baseline was **14/23**. The expanded suite started at
 **31/35**; later runs exposed a 90 s LLM timeout that fell back to rules, a
@@ -152,8 +153,8 @@ All 11 checks passed. This verifies the durable journal/worker path that
 Run after the final fixes:
 
 ```text
-343 passed, 10 skipped, 9 subtests   full backend pytest suite (run alone)
-47 passed                            memory V2 logic + tokenizer + Postgres
+346 passed, 10 skipped, 9 subtests   full backend pytest suite (run alone)
+50 passed                            memory rules + V2 logic + tokenizer + Postgres
 40/40                                legacy memory suite
 26 passed                            Postgres memory suite after adding
                                      concurrency/isolation/reopen/clear/reject
@@ -175,7 +176,7 @@ The added Postgres tests cover:
 - API review reject → rejected fact is not activated
 
 A parallel full-suite run hit the outer timeout while the frontend build/eval
-were running; rerunning the suite alone passed cleanly in 4.5 s. Treat that as
+were running; rerunning the suite alone passed cleanly in 3.5 s. Treat that as
 environment contention, not a test failure. The 10 skips are manual acceptance
 scripts requiring Docker/MongoDB/Mock ERP/MCP, not memory failures.
 

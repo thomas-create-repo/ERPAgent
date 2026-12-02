@@ -10,42 +10,13 @@ from __future__ import annotations
 import re
 import warnings
 
+from .rules import PROFILE_NOISE_WORDS, pattern
 from .tokenize import index_terms
 
-_OPS_STATE = re.compile(
-    r"沙箱|工具调用|MCP\s*(?:call|error|failed)|"
-    r"\bHTTP\s*[45]\d\d\b|\b(?:402|429)\b|"
-    r"\btokens?\b|token\s*(?:数|数量|消耗)|"
-    r"\b(?:credits?|balance)\b|余额|额度不足|"
-    r"rate[- ]?limit|限流|配额|insufficient|"
-    r"/mnt/user-data|<uploaded_files>|uploaded_files|"
-    r"tool\s*(?:error|timeout|failed)|调用失败|连接超时|"
-    r"超时\s*(?:失败|中断|退出)|执行失败|未生成|"
-    r"用户(?:正在)?(?:关注|查询|查看|跟踪)|正在(?:查询|查找|关注|跟踪)",
-    re.IGNORECASE,
-)
-
-_MEMORY_STATE = re.compile(
-    r"记忆(?:中|里)?(?:没有|未|查不到|找不到)|"
-    r"未(?:记录|保存|存储)|没有(?:相关)?记录|"
-    r"(?:stored|saved|kept|found)\s+in\s+(?:the\s+)?memory|"
-    r"memory\s+(?:has|holds|contains|lacks)\s+(?:no|nothing)|"
-    r"no\s+(?:record|trace|mention)\s+of",
-    re.IGNORECASE,
-)
-
-_TRANSIENT = re.compile(
-    r"这次|本次|当前|暂时|临时|目前|现在|今天的|今天的|刚刚|"
-    r"this\s+(?:time|turn)|for\s+now|temporar(?:y|ily)",
-    re.IGNORECASE,
-)
-
-_HIGH_IMPACT = re.compile(
-    r"价格|报价|单价|折扣|账期|审批|额度|黑名单|禁用|"
-    r"结算(?:方式|账期|周期|条件|条款)|付款(?:方式|账期|周期|条件|条款)|"
-    r"\bprice\b|\bdiscount\b|\bpayment\b|\bcredit\s*limit\b|\bblacklist\b",
-    re.IGNORECASE,
-)
+_OPS_STATE = re.compile(pattern("ops_state"), re.IGNORECASE)
+_MEMORY_STATE = re.compile(pattern("memory_state"), re.IGNORECASE)
+_TRANSIENT = re.compile(pattern("transient"), re.IGNORECASE)
+_HIGH_IMPACT = re.compile(pattern("high_impact"), re.IGNORECASE)
 
 
 def is_ops_state(fact: dict) -> bool:
@@ -85,9 +56,7 @@ def _number_terms(text: str) -> set[str]:
     }
 
 
-_QUESTION_END = re.compile(
-    r"(?:吗|呢|么|是否|能否|可不可以|多少|几(?:天|个|件|台|吨|月|年)|[？?])\s*$"
-)
+_QUESTION_END = re.compile(pattern("question_end"), re.IGNORECASE)
 
 
 def is_question_only(
@@ -163,19 +132,8 @@ def strip_high_impact(text: str) -> str:
     return "".join(kept).strip(" \t，,。；;！!？?\n")
 
 
-_PROFILE_DETAIL = re.compile(
-    r"\b[A-Za-z]{1,6}[-_]?\d{2,}\b|"
-    r"\b\d+Cr\b|"
-    r"位于|地址|坐落|"
-    r"\b(?:19|20)\d{2}[-/年]\d{1,2}|"
-    r"\d+\s*(?:件|台|吨|个|套|天|周|月|年)\b",
-    re.IGNORECASE,
-)
-
-_PROFILE_NOISE = {
-    "用户", "主要", "负责", "品类", "方面", "相关", "进行", "使用",
-    "要求", "以后", "不要", "不", "采购", "所有", "只", "采用",
-}
+_PROFILE_DETAIL = re.compile(pattern("profile_detail"), re.IGNORECASE)
+_PROFILE_NOISE = set(PROFILE_NOISE_WORDS)
 
 
 def duplicates_profile(

@@ -888,3 +888,11 @@ dependencies = [
 Python 用 jieba 切好词 → 存 `search_terms` → Postgres generated column 生成
 `tsvector` → GIN 索引 → `ts_rank_cd` 预筛 → Python BM25 精排。
 触发器只负责 `updated_at` / `revision` / `NOTIFY` / 历史，不碰分词。**
+
+## Prompt / rule configuration
+
+All memory prompts and deterministic patterns live in
+`backend/packages/harness/erpflow/memory/memory.toml` and are loaded by
+`memory/rules.py`. This keeps model instructions and Chinese regexes out of
+Python; local overrides use `MEMORY_RULES_FILE`. The wheel includes the TOML
+file (verified with `uv build`).

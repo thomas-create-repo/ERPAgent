@@ -291,6 +291,29 @@ LLM prompt 要点（改编自 waku `SUMMARIZER_PROMPT`）：
 ## 用户画像
 - 角色：码士集团采购负责人，审批额度 10 万
 - 业务：摩托车零部件，常用供应商 12 家，报价默认含税
+## Prompt / 规则配置
+
+记忆相关提示词和确定性规则集中放在：
+
+```
+backend/packages/harness/erpflow/memory/memory.toml
+```
+
+包括：
+
+- `prompts.gate`：检索门控
+- `prompts.consolidation`：批量整合
+- `prompts.llm_extract`：可选 LLM 偏好抽取
+- `prompts.main_system` / `prompts.memory_usage`：主 Agent 系统提示
+- `patterns.*`：ops/memory-state、transient、high-impact、question、profile、
+  artifact、supplier 解析正则
+- `[profile].noise_words`
+- `[extractor]`：关键词表、偏好触发词、任务类型
+
+Python 侧只负责编译和应用，不再内嵌提示词/规则。需要本地覆盖时设置
+`MEMORY_RULES_FILE=/path/to/memory.toml`，在进程启动前生效；修改默认文件后
+重启进程即可。
+
 ## 偏好与常驻规则
 - 图表：柱状图；输出：Markdown；币种：CNY；语言：中文
 - 比价前先统一计量单位

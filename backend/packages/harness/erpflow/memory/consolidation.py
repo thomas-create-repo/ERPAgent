@@ -28,6 +28,7 @@ from .filters import (
     strip_high_impact,
     strip_profile_details,
 )
+from .rules import pattern, prompt
 from .types import SEMANTIC, utcnow
 
 log = logging.getLogger("erpflow.memory")
@@ -35,80 +36,7 @@ log = logging.getLogger("erpflow.memory")
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-consolidate")
 _PROFILE_SECTIONS = ("role", "business_context", "working_style", "top_of_mind")
 
-CONSOLIDATION_PROMPT = """\
-You distill a procurement assistant's recent conversation into long-term memory.
-
-Current memory:
-<profile>
-{profile}
-</profile>
-<facts>
-{facts}
-</facts>
-
-Recent exchanges:
-<conversation>
-{conversation}
-</conversation>
-
-Extract:
-1. profile: a concise update to the user's procurement profile.
-   role            — their role, company, approval scope
-   business_context— main categories, usual suppliers, units, currency, tax terms
-   working_style   — output format, chart, language, reporting habits
-   top_of_mind     — ongoing procurement plans / categories in focus
-   Set shouldUpdate=false when nothing meaningful changed.
-2. facts: durable facts about the user, suppliers, parts, prices, policies or
-   decisions. Each fact needs a subject (who/what), one self-contained sentence,
-   a category (preference|knowledge|context|behavior|goal|supplier|part|price|policy),
-   and confidence 0.0-1.0.
-3. episode: one sentence summarising what happened in these exchanges, with a date.
-
-Rules:
-- Extract only what the USER said, or what a TOOL confirmed. Never extract from
-  the assistant's own prose, suggestions or conclusions.
-- Never extract the assistant's operating state: tool errors, timeouts, HTTP
-  codes, token counts, sandbox paths, uploads, credits/balances, rate limits.
-- Never extract "memory has no X" / "could not find X".
-- Do not extract a fact that only repeats memory the user already has; use
-  factsToRemove with the memory id when new information contradicts an old fact.
-- Do not copy report/chart details into facts; keep the conclusion and let the
-  artifact hold the details.
-- Skip chit-chat, one-offs and session-only state ("this time", "for now").
-- Keep one claim per fact. If a sentence mixes an ordinary fact with a price,
-  approval or payment detail, split them so only the sensitive claim is
-  reviewed.
-- A question, request, lookup or comparison is not a fact. Never infer
-  "the user is interested in X" or "the user is looking for X" from a question.
-- Put preferences and profile details only in profile. Do not repeat the same
-  preference, role or category as a fact.
-- Never put prices, quotes, approval limits, payment/settlement terms or
-  blacklist decisions in profile; those belong in facts so they can be reviewed.
-- Profile is a high-level, durable summary only. Do not put part numbers,
-  specifications, supplier addresses, quantities or dates in profile; put those
-  details in facts.
-- Preserve proper nouns, supplier names, part numbers and numbers exactly.
-- Write every profile summary, fact and episode in the same language as the
-  USER. If the user writes Chinese, output Chinese; do not translate supplier
-  names, addresses, part numbers, units, currencies or dates. JSON keys stay
-  English.
-- If there is nothing worth keeping, return noUpdate=true.
-
-Reply with ONLY this JSON:
-{{
-  "profile": {{
-    "role": {{"summary": "...", "shouldUpdate": false}},
-    "business_context": {{"summary": "...", "shouldUpdate": false}},
-    "working_style": {{"summary": "...", "shouldUpdate": false}},
-    "top_of_mind": {{"summary": "...", "shouldUpdate": false}}
-  }},
-  "facts": [
-    {{"subject": "...", "content": "...", "category": "knowledge", "confidence": 0.8}}
-  ],
-  "episode": {{"summary": "...", "goal": "...", "task_type": "general", "tags": []}},
-  "factsToRemove": [],
-  "noUpdate": false
-}}"""
+CONSOLIDATION_PROMPT = prompt("consolidation")
 
 
 class _Msg:
@@ -161,11 +89,7 @@ def _conversation(rows: list[dict]) -> str:
 # Tool notes contain both source-of-truth results (ERP lookups) and artifact
 # metadata. Only the latter should suppress facts; treating every tool note as
 # an artifact made "subject appears in tool output" drop confirmed facts.
-_ARTIFACT_LINE = re.compile(
-    r"(?:\bartifact\b|artifact:|附件|报告已生成|"
-    r"\.(?:xlsx|pdf|docx|pptx|csv|png|jpe?g)\b)",
-    re.IGNORECASE,
-)
+_ARTIFACT_LINE = re.compile(pattern("artifact_line"), re.IGNORECASE)
 
 
 def _artifact_text(rows: list[dict]) -> str:

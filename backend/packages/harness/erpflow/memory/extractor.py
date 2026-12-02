@@ -13,57 +13,29 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
+from .rules import EXTRACTOR_RULES, pattern, prompt
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import BaseMessage
 
 # ---------------------------------------------------------------- 关键词表
+# All keyword tables and extraction patterns live in memory.toml.
 
-CHART_KEYWORDS = {
-    "饼图": "pie", "饼状图": "pie", "环形图": "donut", "圆环图": "donut",
-    "柱状图": "bar", "柱图": "bar", "条形图": "bar",
-    "折线图": "line", "趋势图": "line", "曲线图": "line",
-    "散点图": "scatter", "雷达图": "radar", "热力图": "heatmap", "面积图": "area",
-}
+CHART_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["chart"])
+OUTPUT_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["output"])
+CURRENCY_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["currency"])
+LANGUAGE_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["language"])
+PREFERENCE_TRIGGERS = tuple(EXTRACTOR_RULES["preference_triggers"])
+IMPERATIVE_HINTS = tuple(EXTRACTOR_RULES["imperative_hints"])
 
-OUTPUT_KEYWORDS = {
-    "表格": "table", "json": "json", "markdown": "markdown",
-    "列表": "list", "图表": "chart",
-}
-
-CURRENCY_KEYWORDS = {
-    "美元": "USD", "美金": "USD", "usd": "USD",
-    "人民币": "CNY", "cny": "CNY", "rmb": "CNY", "元": "CNY",
-}
-
-LANGUAGE_KEYWORDS = {
-    "英文": "en", "english": "en", "英语": "en",
-    "中文": "zh", "汉语": "zh", "chinese": "zh",
-}
-
-# 明确的"这是一个长期偏好"的信号词
-PREFERENCE_TRIGGERS = (
-    "以后", "默认", "总是", "都用", "统一", "改成", "换成", "改为",
-    "别用", "不要再用", "记住", "记住了", "prefer",
-)
-
-# 祈使/指令性语境，配合关键词即可判定为偏好
-IMPERATIVE_HINTS = ("用", "输出", "展示", "生成", "画", "来", "给我", "按", "格式", "结算", "计价")
-
-_SUPPLIER_SPLIT_RE = re.compile(r"[，。；！？、,.;!?\s和及与()（）:：]+")
-_SUPPLIER_NAME_RE = re.compile(r"([\u4e00-\u9fffA-Za-z0-9]{2,12})(?:供应商|公司|厂家|集团)")
-# "钱江摩托这两家供应商" 里的"这两家"是指示/量词，不是名字的一部分
-_SUPPLIER_TRAILING_NOISE = "这两那的几家等了的"
-
+_SUPPLIER_SPLIT_RE = re.compile(pattern("supplier_split"))
+_SUPPLIER_NAME_RE = re.compile(pattern("supplier_name"))
+_SUPPLIER_TRAILING_NOISE = str(EXTRACTOR_RULES["supplier_trailing_noise"])
 _SUPPLIER_TOOLS = ("supplier_query", "supplier_get", "supplier_page")
-
-# 任务类型关键词（与 harness_config.yaml 的 task_types 保持一致）
 TASK_TYPE_KEYWORDS = {
-    "analysis": ("分析", "对比", "统计", "趋势", "报表", "图表", "报告", "评估"),
-    "order": ("下单", "采购", "订单", "新增", "修改", "审批", "创建"),
-    "inventory": ("库存", "入库", "出库", "盘点", "预警"),
-    "supplier": ("供应商", "供货", "信用"),
+    name: tuple(values)
+    for name, values in EXTRACTOR_RULES["keywords"]["task_type"].items()
 }
 
 
@@ -328,20 +300,7 @@ def summarize_episode(
 
 # ---------------------------------------------------------------- LLM 抽取（可选）
 
-_LLM_EXTRACT_PROMPT = """你是记忆抽取器。从下面这段对话里抽取用户稳定偏好，只输出 JSON，不要解释。
-
-可抽取字段（没有就不写）：
-- preferred_chart_type: pie/bar/line/scatter/radar/donut/heatmap/area
-- preferred_output: markdown/table/json/list/chart
-- preferred_currency: CNY/USD
-- preferred_language: zh/en
-- recent_suppliers: 字符串数组
-只抽取用户明确表达或反复体现的偏好，不要猜测。
-
-对话：
-{conversation}
-
-输出 JSON："""
+_LLM_EXTRACT_PROMPT = prompt("llm_extract")
 
 
 def llm_extract_preferences(

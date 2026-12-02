@@ -60,3 +60,9 @@ PYTHONPATH=backend/packages/harness \
 ```
 
 This is a manual integration check, not part of the deterministic CI gate.
+
+## Prompt / rule source
+
+The gate/consolidation prompts and deterministic Chinese patterns are not in
+Python. They live in `backend/packages/harness/erpflow/memory/memory.toml` and
+are loaded by `memory/rules.py`. Override locally with `MEMORY_RULES_FILE`.

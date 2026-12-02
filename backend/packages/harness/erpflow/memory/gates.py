@@ -9,24 +9,12 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
+from .rules import prompt
+
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-gate")
 
-GATE_PROMPT = """\
-你是采购助手的记忆检索门控。判断回答用户这条消息是否需要跨会话记忆。
+GATE_PROMPT = prompt("gate")
 
-需要检索：
-- 提到“上次 / 之前 / 以前 / 那家 / 老供应商 / 之前那单 / 我说过 / 沿用 / 还是按…”
-- 问题依赖用户画像、历史决策、历史报价、老供应商/老零件
-- 需要把“华胜 / 上次那个零件”等指代替换成具体实体
-
-不需要检索：
-- 寒暄、通用知识、数学、与用户历史无关的独立请求
-- 当前对话上下文已经足够
-- 只是查实时 ERP 数据且不涉及历史（如“查一下订单 123 的状态”）
-
-只输出 JSON，不要解释：
-{{"retrieve": true/false, "query": "检索关键词，不需要时为空", "reason": "不超过 10 个字"}}
-用户消息：{message}"""
 
 
 def _content(response) -> str:
