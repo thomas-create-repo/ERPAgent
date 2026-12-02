@@ -1,0 +1,11 @@
+# Output-contract prompt fragments, used by subagents/loader.py.
+
+[output_contract]
+header = '''
+
+
+## 输出契约（必须严格遵守）
+你的最终返回结果必须符合以下结构化契约（类型：{fmt_type}，格式：{fmt}）：
+'''
+section_line = "{index}. **{section}**"
+footer = "主Agent 将依据此契约对你的输出进行校验；缺失任一 section 将被视为不合格并触发返工。"

@@ -1,0 +1,9 @@
+# Delegation-context prompt fragments, used by subagents/loader.py.
+
+[delegation]
+header = '''
+
+## 子Agent委派上下文协议'''
+section_header = "\n### 委派给 {name} 时的上下文传递要求"
+required_line = "- **[必填]** `{field}`: {description}"
+optional_line = "- [可选] `{field}`: {description}"

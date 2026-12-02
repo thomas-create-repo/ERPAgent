@@ -9,11 +9,11 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
-from .rules import prompt
+from ..prompts import get_prompt
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-gate")
 
-GATE_PROMPT = prompt("gate")
+GATE_PROMPT = get_prompt("memory/gate")
 
 
 

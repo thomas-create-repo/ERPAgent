@@ -1,0 +1,15 @@
+# Optional LLM preference extraction prompt.
+prompt = '''你是记忆抽取器。从下面这段对话里抽取用户稳定偏好，只输出 JSON，不要解释。
+
+可抽取字段（没有就不写）：
+- preferred_chart_type: pie/bar/line/scatter/radar/donut/heatmap/area
+- preferred_output: markdown/table/json/list/chart
+- preferred_currency: CNY/USD
+- preferred_language: zh/en
+- recent_suppliers: 字符串数组
+只抽取用户明确表达或反复体现的偏好，不要猜测。
+
+对话：
+{conversation}
+
+输出 JSON：'''

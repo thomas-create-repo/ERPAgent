@@ -891,8 +891,8 @@ Python 用 jieba 切好词 → 存 `search_terms` → Postgres generated column 
 
 ## Prompt / rule configuration
 
-All memory prompts and deterministic patterns live in
-`backend/packages/harness/erpflow/memory/memory.toml` and are loaded by
-`memory/rules.py`. This keeps model instructions and Chinese regexes out of
-Python; local overrides use `MEMORY_RULES_FILE`. The wheel includes the TOML
-file (verified with `uv build`).
+All model/subagent prompts and deterministic patterns live in
+`backend/packages/harness/erpflow/prompts/` (one TOML domain per file) and are
+loaded by `prompts/loader.py`. This keeps model instructions and Chinese
+regexes out of Python; local overrides use `ERPFLOW_PROMPTS_DIR`. The wheel
+includes the prompt tree (verified with `uv build`).

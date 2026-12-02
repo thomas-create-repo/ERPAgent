@@ -293,26 +293,33 @@ LLM prompt 要点（改编自 waku `SUMMARIZER_PROMPT`）：
 - 业务：摩托车零部件，常用供应商 12 家，报价默认含税
 ## Prompt / 规则配置
 
-记忆相关提示词和确定性规则集中放在：
+所有模型提示词、子 Agent 提示词和确定性规则集中放在独立目录，按领域拆分：
 
 ```
-backend/packages/harness/erpflow/memory/memory.toml
+backend/packages/harness/erpflow/prompts/
+├── agent/
+│   ├── main.toml              # 主 Agent system prompt
+│   ├── memory_usage.toml      # 记忆使用规范
+│   └── AGENTS.md              # deepagents 操作手册
+├── memory/
+│   ├── gate.toml              # 检索门控
+│   ├── consolidation.toml     # 批量整合 + artifact 正则
+│   ├── llm_extract.toml       # 可选 LLM 偏好抽取
+│   ├── filters.toml           # 写入门控正则 + profile noise words
+│   └── extractor.toml         # 关键词表、偏好触发词、供应商解析
+├── middleware/
+│   └── order_intake.toml      # 订单意图分类
+└── subagents/
+    ├── procurement-analyst.toml
+    ├── procurement-order.toml
+    ├── output_contract.toml
+    └── delegation.toml
 ```
 
-包括：
-
-- `prompts.gate`：检索门控
-- `prompts.consolidation`：批量整合
-- `prompts.llm_extract`：可选 LLM 偏好抽取
-- `prompts.main_system` / `prompts.memory_usage`：主 Agent 系统提示
-- `patterns.*`：ops/memory-state、transient、high-impact、question、profile、
-  artifact、supplier 解析正则
-- `[profile].noise_words`
-- `[extractor]`：关键词表、偏好触发词、任务类型
-
-Python 侧只负责编译和应用，不再内嵌提示词/规则。需要本地覆盖时设置
-`MEMORY_RULES_FILE=/path/to/memory.toml`，在进程启动前生效；修改默认文件后
-重启进程即可。
+Python 侧通过 `prompts/loader.py` 读取，只负责编译和应用，不再内嵌提示词/
+规则。需要本地覆盖时设置 `ERPFLOW_PROMPTS_DIR=/path/to/prompts/`，在进程启动
+前生效；修改默认文件后重启进程即可。每个 TOML 文件只承载一个领域，避免把
+所有提示词耦合在一个大文件里。
 
 ## 偏好与常驻规则
 - 图表：柱状图；输出：Markdown；币种：CNY；语言：中文
@@ -420,7 +427,7 @@ memory/keeper.py           +journal? 否；+apply_consolidation +invalidate_by_i
                            +revision +build_pinned_block +retrieve 批量 touch
 memory/extractor.py        规则抽取保留为回退；+tool_note；+filter_messages
 memory/config.py           上表配置
-memory/prompts.py          更新记忆使用规范（注入格式、manage_memory）
+prompts/agent/*.toml       主 Agent 系统提示 + 记忆使用规范（注入格式、manage_memory）
 middlewares/warm_memory.py 改用 injection 模块 + run 级缓存（或由 memory_retrieval 取代）
 agent/build.py             中间件替换；删除 ContextInjectionMiddleware
 docs/ARCHITECTURE.md       更新时间线和中间件表

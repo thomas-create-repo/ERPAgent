@@ -12,30 +12,34 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from ..prompts import get_patterns, get_prompt, load_config
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .rules import EXTRACTOR_RULES, pattern, prompt
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import BaseMessage
 
 # ---------------------------------------------------------------- 关键词表
-# All keyword tables and extraction patterns live in memory.toml.
+# All keyword tables and extraction patterns live in prompts/memory/extractor.toml.
 
-CHART_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["chart"])
-OUTPUT_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["output"])
-CURRENCY_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["currency"])
-LANGUAGE_KEYWORDS = dict(EXTRACTOR_RULES["keywords"]["language"])
-PREFERENCE_TRIGGERS = tuple(EXTRACTOR_RULES["preference_triggers"])
-IMPERATIVE_HINTS = tuple(EXTRACTOR_RULES["imperative_hints"])
+_EXTRACTOR_CONFIG = load_config("memory/extractor")
+_EXTRACTOR_RULES = _EXTRACTOR_CONFIG["extractor"]
+_EXTRACTOR_PATTERNS = get_patterns("memory/extractor")
 
-_SUPPLIER_SPLIT_RE = re.compile(pattern("supplier_split"))
-_SUPPLIER_NAME_RE = re.compile(pattern("supplier_name"))
-_SUPPLIER_TRAILING_NOISE = str(EXTRACTOR_RULES["supplier_trailing_noise"])
+CHART_KEYWORDS = dict(_EXTRACTOR_RULES["keywords"]["chart"])
+OUTPUT_KEYWORDS = dict(_EXTRACTOR_RULES["keywords"]["output"])
+CURRENCY_KEYWORDS = dict(_EXTRACTOR_RULES["keywords"]["currency"])
+LANGUAGE_KEYWORDS = dict(_EXTRACTOR_RULES["keywords"]["language"])
+PREFERENCE_TRIGGERS = tuple(_EXTRACTOR_RULES["preference_triggers"])
+IMPERATIVE_HINTS = tuple(_EXTRACTOR_RULES["imperative_hints"])
+
+_SUPPLIER_SPLIT_RE = re.compile(_EXTRACTOR_PATTERNS["supplier_split"])
+_SUPPLIER_NAME_RE = re.compile(_EXTRACTOR_PATTERNS["supplier_name"])
+_SUPPLIER_TRAILING_NOISE = str(_EXTRACTOR_RULES["supplier_trailing_noise"])
 _SUPPLIER_TOOLS = ("supplier_query", "supplier_get", "supplier_page")
 TASK_TYPE_KEYWORDS = {
     name: tuple(values)
-    for name, values in EXTRACTOR_RULES["keywords"]["task_type"].items()
+    for name, values in _EXTRACTOR_RULES["keywords"]["task_type"].items()
 }
 
 
@@ -300,7 +304,7 @@ def summarize_episode(
 
 # ---------------------------------------------------------------- LLM 抽取（可选）
 
-_LLM_EXTRACT_PROMPT = prompt("llm_extract")
+_LLM_EXTRACT_PROMPT = get_prompt("memory/llm_extract")
 
 
 def llm_extract_preferences(

@@ -35,6 +35,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from ..log_utils import middleware_logger
+from ..prompts import get_prompt
 from ..tools.hitl_tools import parse_supplement_text, validate_order_data
 
 
@@ -72,12 +73,8 @@ class OrderIntentDecision(BaseModel):
     reason: str = Field(default="", description="一句话理由")
 
 
-_INTENT_PROMPT = """判断用户最后一条消息是否在要求「新建/创建一张采购订单」，只输出结构化结果。
+_INTENT_PROMPT = get_prompt("middleware/order_intake")
 
-判 true：明确要求下单、创建、新增、新建订单；或“下个单”“再来一单”“再下两个”这类承接上下文的指代。
-判 false：查询/修改/删除订单、询问流程或概念、闲聊、与订单无关。
-
-结合最近对话理解指代；不要因为句子长或语气客气就判 true。"""
 
 
 def _text_of(message: BaseMessage) -> str:

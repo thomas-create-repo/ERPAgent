@@ -64,5 +64,5 @@ This is a manual integration check, not part of the deterministic CI gate.
 ## Prompt / rule source
 
 The gate/consolidation prompts and deterministic Chinese patterns are not in
-Python. They live in `backend/packages/harness/erpflow/memory/memory.toml` and
-are loaded by `memory/rules.py`. Override locally with `MEMORY_RULES_FILE`.
+Python. They live in `backend/packages/harness/erpflow/prompts/` and are
+loaded by `prompts/loader.py`. Override the tree with `ERPFLOW_PROMPTS_DIR`.

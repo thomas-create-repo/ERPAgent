@@ -10,13 +10,14 @@ from __future__ import annotations
 import re
 import warnings
 
-from .rules import PROFILE_NOISE_WORDS, pattern
+from ..prompts import get_patterns, load_config
 from .tokenize import index_terms
 
-_OPS_STATE = re.compile(pattern("ops_state"), re.IGNORECASE)
-_MEMORY_STATE = re.compile(pattern("memory_state"), re.IGNORECASE)
-_TRANSIENT = re.compile(pattern("transient"), re.IGNORECASE)
-_HIGH_IMPACT = re.compile(pattern("high_impact"), re.IGNORECASE)
+_FILTER_PATTERNS = get_patterns("memory/filters")
+_OPS_STATE = re.compile(_FILTER_PATTERNS["ops_state"], re.IGNORECASE)
+_MEMORY_STATE = re.compile(_FILTER_PATTERNS["memory_state"], re.IGNORECASE)
+_TRANSIENT = re.compile(_FILTER_PATTERNS["transient"], re.IGNORECASE)
+_HIGH_IMPACT = re.compile(_FILTER_PATTERNS["high_impact"], re.IGNORECASE)
 
 
 def is_ops_state(fact: dict) -> bool:
@@ -56,7 +57,7 @@ def _number_terms(text: str) -> set[str]:
     }
 
 
-_QUESTION_END = re.compile(pattern("question_end"), re.IGNORECASE)
+_QUESTION_END = re.compile(_FILTER_PATTERNS["question_end"], re.IGNORECASE)
 
 
 def is_question_only(
@@ -132,8 +133,8 @@ def strip_high_impact(text: str) -> str:
     return "".join(kept).strip(" \t，,。；;！!？?\n")
 
 
-_PROFILE_DETAIL = re.compile(pattern("profile_detail"), re.IGNORECASE)
-_PROFILE_NOISE = set(PROFILE_NOISE_WORDS)
+_PROFILE_DETAIL = re.compile(_FILTER_PATTERNS["profile_detail"], re.IGNORECASE)
+_PROFILE_NOISE = set(load_config("memory/filters")["profile"]["noise_words"])
 
 
 def duplicates_profile(

@@ -21,7 +21,7 @@ backend/
   packages/harness/erpflow/
     agent/build.py           Agent / 中间件 / 工具装配
     middlewares/phase.py     planning / executing / result 阶段状态
-    memory/prompts.py        主 Agent 系统提示词
+    prompts/agent/main.toml 主 Agent 系统提示词
 
 frontend/
   src/app/page.tsx           页面装配、历史缓存、线程切换
@@ -323,7 +323,7 @@ error          {"message": "..."}
 | SSE 事件 | `backend/app/services/chat_turn.py` |
 | 流生命周期 / 心跳 | `backend/app/services/chat_stream.py` |
 | 阶段状态 | `packages/harness/erpflow/middlewares/phase.py` |
-| 系统提示词 | `packages/harness/erpflow/memory/prompts.py` |
+| 系统提示词 | `packages/harness/erpflow/prompts/agent/main.toml` |
 | 消息状态 | `frontend/src/hooks/useChat.ts` |
 | 答案区 / 内联工具卡片 | `frontend/src/components/chat/MessageBubble.tsx` |
 | 执行状态摘要 | `frontend/src/components/chat/ProcessHeader.tsx` |

@@ -12,12 +12,13 @@ import yaml  # 导入 YAML 解析库，用于读取 .yaml 配置文件
 from langchain_core.tools import BaseTool  # 导入工具基类，用于类型注解
 
 from ..log_utils import agent_logger  # 导入日志工具
+from ..prompts import get_prompt, load_config
 
 # 配置文件目录：当前文件所在目录下的 configs 文件夹
 CONFIGS_DIR = Path(__file__).parent / "configs"
 # 子Agent配置的必填字段列表
 # 每个子Agent配置文件必须包含这些字段
-REQUIRED_FIELDS = ["name", "description", "system_prompt", "tools"]
+REQUIRED_FIELDS = ["name", "description", "tools"]
 
 
 def _validate_subagent_config(config: dict) -> bool:
@@ -34,6 +35,15 @@ def _validate_subagent_config(config: dict) -> bool:
     # 使用 all() 检查每个必填字段是否都存在且非空
     # config[field] 在字段存在且值非空时返回 True
     return all(field in config and config[field] for field in REQUIRED_FIELDS)
+
+
+def _load_system_prompt(config: dict) -> str:
+    """Read the subagent system prompt from prompts/subagents/*.toml."""
+    prompt_name = str(config.get("prompt") or f"subagents/{config['name']}")
+    try:
+        return get_prompt(prompt_name)
+    except (KeyError, FileNotFoundError, OSError):
+        return str(config.get("system_prompt") or "")
 
 
 def _get_output_format(config: dict) -> dict | None:
@@ -78,11 +88,7 @@ def _validate_output_format(config: dict) -> bool:
 
 
 def build_output_contract_prompt(config: dict) -> str:
-    """根据 output_format 生成输出契约提示词（注入子Agent system_prompt）。
-
-    使 YAML 中声明的输出结构成为子Agent必须遵守的显式契约，
-    由主 Agent 负责结果整合与输出。
-    """
+    """根据 output_format 生成输出契约提示词（注入子Agent system_prompt）。"""
     output_format = _get_output_format(config)
     if output_format is None:
         return ""
@@ -90,20 +96,14 @@ def build_output_contract_prompt(config: dict) -> str:
     fmt_type = output_format.get("type", "structured_report")
     sections = output_format.get("sections", [])
     fmt = output_format.get("format", "markdown")
-
     if not sections:
         return ""
 
-    lines = [
-        "\n\n## 输出契约（必须严格遵守）",
-        f"你的最终返回结果必须符合以下结构化契约（类型：{fmt_type}，格式：{fmt}）：",
-    ]
-    for i, section in enumerate(sections, 1):
-        lines.append(f"{i}. **{section}**")
-
-    lines.append(
-        "主Agent 将依据此契约对你的输出进行校验；缺失任一 section 将被视为不合格并触发返工。"
-    )
+    rules = load_config("subagents/output_contract")["output_contract"]
+    lines = [str(rules["header"]).rstrip("\n").format(fmt_type=fmt_type, fmt=fmt)]
+    for index, section in enumerate(sections, 1):
+        lines.append(str(rules["section_line"]).format(index=index, section=section))
+    lines.append(str(rules["footer"]))
     return "\n".join(lines)
 
 
@@ -174,7 +174,13 @@ def load_subagent_configs() -> list[dict]:
         
         # 校验配置是否包含所有必填字段
         if config and _validate_subagent_config(config):
-            # 校验通过，添加到结果列表
+            system_prompt = _load_system_prompt(config)
+            if not system_prompt:
+                agent_logger.error(
+                    f"No system prompt for subagent {config.get('name')}"
+                )
+                continue
+            config["system_prompt"] = system_prompt
             configs.append(config)
             agent_logger.info(f"Loaded subagent config: {config['name']}")
         else:
@@ -265,52 +271,25 @@ def resolve_subagent_tools(configs: list[dict], all_tools: list[BaseTool]) -> li
 
 
 def get_delegation_context_prompt(configs: list[dict]) -> str:
-    """生成主Agent的委派上下文提示词片段
-    
-    告诉主Agent在委派任务给子Agent时，应该传递哪些上下文信息。
-    这个提示词会被注入到主Agent的系统提示词中。
-    
-    Args:
-        configs: 子Agent配置列表
-    
-    Returns:
-        格式化的上下文协议提示词字符串
-    """
-    sections = []  # 存储每个子Agent的协议说明
-    
-    # 遍历每个子Agent配置
+    """生成主Agent的委派上下文提示词片段。"""
+    rules = load_config("subagents/delegation")["delegation"]
+    sections = []
     for config in configs:
-        # 获取 context_protocol 配置
         protocol = config.get("context_protocol")
-        
-        # 如果没有配置上下文协议，跳过该子Agent
         if not protocol:
             continue
-        
-        # 获取输入上下文字段列表
-        input_ctx = protocol.get("input_context", [])
-        
-        # 构建该子Agent的协议说明行
-        lines = [f"\n### 委派给 {config['name']} 时的上下文传递要求"]
-        
-        # 遍历每个上下文字段定义
-        for field_def in input_ctx:
-            field = field_def.get("field", "")  # 字段名
-            desc = field_def.get("description", "")  # 字段描述
-            required = field_def.get("required", False)  # 是否必填
-            
-            # 根据是否必填添加标记
-            marker = "**[必填]**" if required else "[可选]"
-            
-            # 添加字段说明行
-            lines.append(f"- {marker} `{field}`: {desc}")
-        
-        # 将该子Agent的协议说明添加到节列表
+        lines = [
+            str(rules["section_header"]).format(name=config["name"])
+        ]
+        for field_def in protocol.get("input_context", []):
+            field = field_def.get("field", "")
+            desc = field_def.get("description", "")
+            required = field_def.get("required", False)
+            template = rules["required_line"] if required else rules["optional_line"]
+            lines.append(str(template).format(field=field, description=desc))
         sections.append("\n".join(lines))
-    
-    # 如果有协议说明，组装成完整的提示词片段
-    if sections:
-        return "\n## 子Agent委派上下文协议\n" + "\n".join(sections)
-    else:
-        # 没有配置任何上下文协议，返回空字符串
+
+    if not sections:
         return ""
+    header = str(rules["header"]).rstrip("\n")
+    return header + "\n" + "\n".join(sections)

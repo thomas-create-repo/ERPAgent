@@ -17,6 +17,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 from typing import Any
 
+from ..prompts import get_patterns, get_prompt
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
 from .filters import (
     drop_reason,
@@ -28,7 +29,6 @@ from .filters import (
     strip_high_impact,
     strip_profile_details,
 )
-from .rules import pattern, prompt
 from .types import SEMANTIC, utcnow
 
 log = logging.getLogger("erpflow.memory")
@@ -36,7 +36,8 @@ log = logging.getLogger("erpflow.memory")
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-consolidate")
 _PROFILE_SECTIONS = ("role", "business_context", "working_style", "top_of_mind")
 
-CONSOLIDATION_PROMPT = prompt("consolidation")
+CONSOLIDATION_PROMPT = get_prompt("memory/consolidation")
+_ARTIFACT_PATTERN = get_patterns("memory/consolidation")["artifact_line"]
 
 
 class _Msg:
@@ -89,7 +90,7 @@ def _conversation(rows: list[dict]) -> str:
 # Tool notes contain both source-of-truth results (ERP lookups) and artifact
 # metadata. Only the latter should suppress facts; treating every tool note as
 # an artifact made "subject appears in tool output" drop confirmed facts.
-_ARTIFACT_LINE = re.compile(pattern("artifact_line"), re.IGNORECASE)
+_ARTIFACT_LINE = re.compile(_ARTIFACT_PATTERN, re.IGNORECASE)
 
 
 def _artifact_text(rows: list[dict]) -> str:

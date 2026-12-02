@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deepagents import create_deep_agent
@@ -26,17 +25,14 @@ from ..config import (
 )
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
-from ..memory.prompts import MAIN_SYSTEM_PROMPT, MEMORY_USAGE_PROMPT
 from ..memory.repository import get_memory_store
+from ..prompts import get_prompt, prompts_dir
 from ..schema import ProcurementContext
 from .bootstrap import bootstrap_sandbox
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
     from langgraph.store.base import BaseStore
-
-MEMORY_DIR = Path(__file__).resolve().parents[1] / "memory"
-
 
 def create_main_agent(
     user_context: ProcurementContext | None = None,
@@ -299,7 +295,7 @@ def create_main_agent(
     # ===== 6. 构建系统提示词 =====
     # 用逐项替换而不是 str.format：提示词里可能包含 LaTeX 花括号（如 \sqrt{d_k}），
     # str.format 会把 {d_k} 误当成占位符并抛 KeyError。
-    system_prompt = MAIN_SYSTEM_PROMPT
+    system_prompt = get_prompt("agent/main")
     for _key, _val in (
         ("user_id", user_context.user_id),
         ("username", user_context.username),
@@ -308,7 +304,7 @@ def create_main_agent(
     ):
         system_prompt = system_prompt.replace("{" + _key + "}", str(_val))
     if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
-        system_prompt += MEMORY_USAGE_PROMPT
+        system_prompt += get_prompt("agent/memory_usage")
     # 注入子Agent委派上下文协议
     if delegation_prompt:
         system_prompt += delegation_prompt
@@ -326,7 +322,7 @@ def create_main_agent(
         middleware=middlewares,
         subagents=subagents if subagents else None,
         skills=None,
-        memory=[str(MEMORY_DIR / "AGENTS.md")],
+        memory=[str(prompts_dir() / "agent" / "AGENTS.md")],
         backend=composite_backend,
         interrupt_on=INTERRUPT_ON_TOOLS,
         checkpointer=checkpointer,
