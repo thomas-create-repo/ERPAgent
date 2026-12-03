@@ -1,33 +1,63 @@
 @import "tailwindcss";
 
-/* ===== 色板：中性灰 + 品牌蓝 =====
-   页面与卡片取自同一档中性灰，强调色只留给主操作、选中与关键数字。 */
+/* ===== 色板：白底 + 近黑强调 =====
+   只有一个白色主面，层级靠极淡描边和 #f7f7f8 的浅底区分；
+   语义色压低饱和度，只用于状态与步骤分类。 */
 :root {
-  --base-000: #ffffff; /* 卡片 */
-  --base-025: #fafafa; /* 表格斑马行 */
-  --base-050: #f5f5f6; /* 页面底 */
-  --base-100: #fafafa; /* 侧栏 / 内嵌块 */
-  --base-200: #f4f4f5; /* 抬起面、输入框 */
-  --base-300: #e4e4e7; /* 强分隔、滚动条 */
-  --base-350: #d4d4d8; /* 滚动条 hover */
-  --text-900: #171717;
-  --text-700: #525252;
-  --text-500: #737373;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: #eff4ff;
-  --negative: #b42318;
-  --negative-soft: #fef3f2;
-  --warning: #b45309;
-  --hairline: rgba(23, 23, 23, 0.09);
-  --hairline-strong: rgba(23, 23, 23, 0.16);
+  --surface: #ffffff;
+  --surface-subtle: #f7f7f8;
+  --border: #ececf0;
+  --primary: #0d0d0d;
+  --primary-light: #3a3a3a;
+  --text-secondary: #4d4d4d;
+  --text-tertiary: #8a8a99;
+  --code-bg: #171717;
+  --code-text: #e9e9ec;
+  --row-hover: rgba(13, 13, 13, 0.05);
+  --overlay: rgba(13, 13, 13, 0.2);
+
+  /* 七个语义色：低饱和的宝石色，比纯灰阶更有层次，又不抢正文 */
+  --inspect: #4d6f96;
+  --query: #74628f;
+  --transform: #3f827f;
+  --visualize: #635c8e;
+  --success: #3f7d63;
+  --warning: #9a6a30;
+  --error: #a24f49;
+
+  /* 兼容既有组件的别名 */
+  --base-000: var(--surface);
+  --base-025: #fbfbfc;
+  --base-050: var(--surface-subtle);
+  --base-100: var(--surface-subtle);
+  --base-200: #f2f2f4;
+  --base-300: var(--border);
+  --base-350: #dedee4;
+  --text-900: var(--primary);
+  --text-700: var(--text-secondary);
+  --text-500: var(--text-tertiary);
+  --accent: var(--primary);
+  --accent-hover: var(--primary-light);
+  --accent-soft: #f2f2f4;
+  --negative: var(--error);
+  --negative-soft: #fbf2f1;
+  --warning: #9a6a30;
+  --hairline: var(--border);
+  --hairline-strong: #dcdce2;
+
+  /* 滚动条：6px，悬停才出现，和主界面一样克制 */
+  --scrollbar-size: 6px;
+  --scrollbar-thumb: rgba(13, 13, 13, 0.16);
+  --scrollbar-thumb-hover: rgba(13, 13, 13, 0.28);
 }
 
 @theme inline {
-  --color-paper: var(--base-050);
-  --color-surface: var(--base-000);
-  --color-sunken: var(--base-100);
+  --color-paper: var(--surface-subtle);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-sunken: var(--surface-subtle);
   --color-raised: var(--base-200);
+  --color-border: var(--border);
   --color-hairline: var(--hairline);
   --color-hairline-strong: var(--hairline-strong);
   --color-ink: var(--text-900);
@@ -39,15 +69,23 @@
   --color-negative: var(--negative);
   --color-negative-soft: var(--negative-soft);
   --color-warning: var(--warning);
+  --color-primary: var(--primary);
+  --color-primary-light: var(--primary-light);
+  --color-inspect: var(--inspect);
+  --color-query: var(--query);
+  --color-transform: var(--transform);
+  --color-visualize: var(--visualize);
+  --color-success: var(--success);
+  --color-error: var(--error);
 
-  --radius-ctl: 8px;
+  --radius-ctl: 10px;
   --radius-card: 12px;
-  --radius-panel: 14px;
+  --radius-panel: 12px;
 
-  /* 深度只靠一条柔和的落影，不用彩色光 */
-  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-knob: 0 1px 1px rgba(0, 0, 0, 0.18);
-  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.16);
+  /* 唯一允许的阴影 */
+  --shadow-lift: 0 1px 1px rgba(13, 13, 13, 0.02);
+  --shadow-knob: 0 1px 1px rgba(13, 13, 13, 0.02);
+  --shadow-modal: 0 1px 1px rgba(13, 13, 13, 0.02);
 
   --ease-quiet: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -63,9 +101,10 @@
 }
 
 body {
-  background: var(--base-050);
+  background: var(--surface);
   color: var(--text-900);
   font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   margin: 0;
   padding: 0;
 }
@@ -104,30 +143,52 @@ textarea:focus-visible {
   line-height: 15px;
 }
 
-/* Scrollbar */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--base-300) transparent;
+/* Scrollbar：默认透明，悬停容器时才浮现，减少右栏的视觉噪声 */
+@supports (scrollbar-width: thin) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover,
+  *:focus-within {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  .scrollbar-always {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
 }
-::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track {
   background: transparent;
 }
-::-webkit-scrollbar-thumb {
-  background: var(--base-300);
-  border-radius: 4px;
+*::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.15s ease;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: var(--base-350);
+*:hover::-webkit-scrollbar-thumb,
+*:focus-within::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.scrollbar-always::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
 }
 
 /* Markdown content */
 .markdown-body {
-  font-size: 14px;
-  line-height: 1.72;
+  font-size: 15px;
+  line-height: 1.75;
   color: var(--text-900);
   overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
@@ -140,7 +201,7 @@ textarea:focus-visible {
 }
 .markdown-body p {
   margin: 0.7em 0;
-  line-height: 1.72;
+  line-height: 1.75;
 }
 .markdown-body ul,
 .markdown-body ol {
@@ -317,6 +378,81 @@ textarea:focus-visible {
   font-size: 0.9em;
 }
 
+/* ===== 任务控制台 =====
+   11px 的紧凑数据表：表头浅灰、行悬停 5% 黑，和右侧窄栏的比例对齐 */
+.console-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.console-table th,
+.console-table td {
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console-table th {
+  background: var(--surface-subtle);
+  color: var(--text-tertiary);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+.console-table td {
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.console-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.console-table tbody tr {
+  transition: background-color 120ms ease;
+}
+.console-table tbody tr:hover {
+  background: var(--row-hover);
+}
+
+/* 深色代码块只用于工具输出，不扩散到页面其他区域 */
+.code-surface {
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.65;
+  border-radius: 10px;
+}
+
+/* 运行中的绿点脉冲；结束后由组件换成静态点 */
+@keyframes statusPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+.pulse-dot {
+  animation: statusPulse 1.6s ease-in-out infinite;
+}
+
+/* 右栏拖拽时不让文本被选中 */
+.resizing-console {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* 抽屉/弹层的遮罩只用一层浅色，不做毛玻璃 */
+.overlay-soft {
+  background: var(--overlay);
+}
+
 /* Animations：一套曲线，一个入口方向 */
 @keyframes riseIn {
   from {
@@ -351,10 +487,14 @@ textarea:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
-  .bubbling-dot {
+  .bubbling-dot,
+  .pulse-dot {
     animation: none;
   }
   .bubbling-dot {
     opacity: 0.6;
+  }
+  .pulse-dot {
+    opacity: 0.7;
   }
 }

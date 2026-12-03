@@ -3,17 +3,15 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { ChatMessage } from "@/lib/types";
+import type { ChatArtifact } from "@/lib/artifacts";
 import MessageBubble from "./MessageBubble";
 
 interface Props {
   messages: ChatMessage[];
   streaming: boolean;
   interrupted: boolean;
-  showToolCalls: boolean;
-  activityLabel: string;
-  lastEventAt: number;
-  phase: string;
-  phaseLabel: string;
+  onSelectTool: (id: string) => void;
+  onOpenArtifact: (artifact: ChatArtifact) => void;
 }
 
 /** 距底部多少像素内算"贴着底部" */
@@ -23,11 +21,8 @@ export default function MessageList({
   messages,
   streaming,
   interrupted,
-  showToolCalls,
-  activityLabel,
-  lastEventAt,
-  phase,
-  phaseLabel,
+  onSelectTool,
+  onOpenArtifact,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -109,10 +104,10 @@ export default function MessageList({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="h-full flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-4 md:px-6"
+        className="h-full flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-5"
       >
-        {/* 顶部留出与输入区呼应的呼吸空间 */}
-        <div ref={contentRef} className="mx-auto w-full max-w-[760px] pt-6 pb-6 flex flex-col gap-6">
+        {/* 与输入框同一条版心：外层的 16px 内边距已经提供留白 */}
+        <div ref={contentRef} className="mx-auto w-full max-w-[880px] pb-6 pt-6 flex flex-col gap-6">
           {messages.map((msg, idx) => (
             <MessageBubble
               key={msg.id}
@@ -121,12 +116,8 @@ export default function MessageList({
               isInterrupted={
                 interrupted && idx === messages.length - 1 && msg.role === "assistant"
               }
-              showToolCalls={showToolCalls}
-              live={
-                idx === messages.length - 1 && msg.role === "assistant"
-                  ? { activityLabel, lastEventAt, phase, phaseLabel }
-                  : undefined
-              }
+              onSelectTool={onSelectTool}
+              onOpenArtifact={onOpenArtifact}
             />
           ))}
         </div>

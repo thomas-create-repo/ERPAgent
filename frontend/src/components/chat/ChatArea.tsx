@@ -1,12 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { AlertCircle, X, Menu } from "lucide-react";
-import { ChatMessage, InterruptData, TodoItem } from "@/lib/types";
+import { AlertCircle, Menu, PanelRight, X } from "lucide-react";
+import type { ChatArtifact } from "@/lib/artifacts";
+import { ChatMessage, InterruptData } from "@/lib/types";
 import MessageList from "./MessageList";
 import WelcomeScreen from "./WelcomeScreen";
 import InputBar from "./InputBar";
-import TodoListPanel from "./TodoListPanel";
 import InterruptBanner from "@/components/interrupt/InterruptBanner";
 
 interface Props {
@@ -14,16 +13,16 @@ interface Props {
   streaming: boolean;
   interrupted: boolean;
   interruptData: InterruptData | null;
-  todoItems: TodoItem[];
-  todoVisible: boolean;
   pendingQueue: string[];
-  phase: string;
   phaseLabel: string;
   activityLabel: string;
-  lastEventAt: number;
   error: string | null;
+  consoleOpen: boolean;
   onDismissError: () => void;
   onOpenSidebar: () => void;
+  onOpenConsole: () => void;
+  onSelectTool: (id: string) => void;
+  onOpenArtifact: (artifact: ChatArtifact) => void;
   onSend: (msg: string) => void;
   onSupplement: (text: string) => void;
   onApprove: () => void;
@@ -36,76 +35,103 @@ export default function ChatArea({
   streaming,
   interrupted,
   interruptData,
-  todoItems,
-  todoVisible,
   pendingQueue,
-  phase,
   phaseLabel,
   activityLabel,
-  lastEventAt,
   error,
+  consoleOpen,
   onDismissError,
   onOpenSidebar,
+  onOpenConsole,
+  onSelectTool,
+  onOpenArtifact,
   onSend,
   onSupplement,
   onApprove,
   onReject,
   onEdit,
 }: Props) {
-  const [showToolCalls, setShowToolCalls] = useState(true);
   const hasMessages = messages.length > 0;
+  const lastQuestion = [...messages]
+    .reverse()
+    .find((message) => message.role === "user");
+  const title = lastQuestion
+    ? lastQuestion.content.split("\n")[0].slice(0, 48)
+    : "新对话";
+
+  const statusText = streaming
+    ? activityLabel || phaseLabel || "正在执行"
+    : interrupted
+      ? "等待你确认"
+      : hasMessages
+        ? phaseLabel || "已完成"
+        : "新建会话";
 
   return (
-    <main className="flex-1 flex flex-col min-h-0 min-w-0 bg-paper">
-      {/* 错误提示条 */}
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2 px-4 md:px-6 h-9 shrink-0 bg-negative-soft border-b border-hairline text-[12px] text-negative"
+          className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline bg-negative-soft px-4 text-[11px] text-negative"
         >
-          <AlertCircle size={14} strokeWidth={1.5} className="shrink-0" />
+          <AlertCircle size={13} strokeWidth={1.5} className="shrink-0" />
           <span className="min-w-0 truncate">{error}</span>
           <button
             onClick={onDismissError}
             aria-label="关闭错误提示"
-            className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded-[4px] hover:bg-raised transition-colors duration-150 ease-quiet"
+            className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] hover:bg-raised"
           >
-            <X size={13} strokeWidth={1.5} />
+            <X size={12} strokeWidth={1.5} />
           </button>
         </div>
       )}
 
-      {/* 窄屏顶部：只放抽屉入口 */}
-      <div className="md:hidden shrink-0 h-11 flex items-center gap-2 px-4 border-b border-hairline">
+      <header className="flex h-16 shrink-0 items-center gap-2 border-b border-hairline px-5">
         <button
           onClick={onOpenSidebar}
-          aria-label="打开历史会话"
-          className="-ml-1.5 w-8 h-8 flex items-center justify-center rounded-ctl text-ink-2 hover:bg-raised transition-colors duration-150 ease-quiet"
+          aria-label="打开工作区导航"
+          className="-ml-1.5 flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-2 hover:bg-surface-subtle lg:hidden"
         >
-          <Menu size={18} strokeWidth={1.5} />
+          <Menu size={17} strokeWidth={1.5} />
         </button>
-        <span className="text-[13px] font-medium text-ink">智能采购助手</span>
-      </div>
 
-      {/* 消息区域 / 欢迎页 */}
-      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[15px] font-semibold leading-6 text-ink">
+            {title}
+          </h1>
+          {hasMessages && (
+            <p className="truncate text-[11px] leading-4 text-ink-3">
+              {statusText}
+            </p>
+          )}
+        </div>
+
+        {hasMessages && !consoleOpen && (
+          <button
+            type="button"
+            onClick={onOpenConsole}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-primary px-3 text-[12px] font-semibold text-white transition-colors hover:bg-primary-light"
+          >
+            <PanelRight size={13} strokeWidth={1.5} />
+            任务台
+          </button>
+        )}
+      </header>
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
         {hasMessages ? (
           <MessageList
             messages={messages}
             streaming={streaming}
             interrupted={interrupted}
-            showToolCalls={showToolCalls}
-            activityLabel={activityLabel}
-            lastEventAt={lastEventAt}
-            phase={phase}
-            phaseLabel={phaseLabel}
+            onSelectTool={onSelectTool}
+            onOpenArtifact={onOpenArtifact}
           />
         ) : (
           <WelcomeScreen onPromptClick={onSend} />
         )}
       </div>
 
-      {/* 中断交互区：即使 interruptData 缺失也要渲染兜底，避免静默空白 */}
       {interrupted && (
         <InterruptBanner
           data={interruptData ?? { interrupt_type: "" }}
@@ -116,17 +142,7 @@ export default function ChatArea({
         />
       )}
 
-      {/* 任务规划：停在输入框上方，展开看步骤 */}
-      <TodoListPanel items={todoItems} visible={todoVisible} />
-
-      {/* 输入区 */}
-      <InputBar
-        onSend={onSend}
-        disabled={streaming}
-        queued={pendingQueue.length}
-        showToolCalls={showToolCalls}
-        onToggleToolCalls={setShowToolCalls}
-      />
+      <InputBar onSend={onSend} disabled={streaming} queued={pendingQueue.length} />
     </main>
   );
 }

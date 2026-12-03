@@ -61,11 +61,11 @@ export default function ToolCallDisplay({ toolCall }: Props) {
         ) : (
           <ChevronRight size={13} strokeWidth={1.5} className="shrink-0 text-ink-3" />
         )}
-        <span className="shrink-0 font-mono text-[11.5px] text-ink-2 truncate max-w-[42%]">
+        <span className="shrink-0 font-mono text-[12px] text-ink-2 truncate max-w-[42%]">
           {toolCall.name}
         </span>
         {duration && (
-          <span className="shrink-0 font-mono text-[10.5px] text-ink-3 tnum">
+          <span className="shrink-0 font-mono text-[11px] text-ink-3 tnum">
             {duration}
           </span>
         )}

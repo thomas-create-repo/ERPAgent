@@ -1,63 +1,31 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, Copy, User } from "lucide-react";
-import { ChatMessage, MessagePart, ToolCallInfo } from "@/lib/types";
-import { extractChatArtifacts } from "@/lib/artifacts";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import type { ChatArtifact } from "@/lib/artifacts";
+import type { ChatMessage, MessagePart } from "@/lib/types";
+import { formatRunDuration, toolsOfMessage } from "@/lib/task-trace";
 import StreamingMarkdown from "./StreamingMarkdown";
-import ArtifactPanel from "./ArtifactPanel";
 import BubblingDots from "./BubblingDots";
-import ProcessHeader from "./ProcessHeader";
-import ToolCallDisplay from "./ToolCallDisplay";
+import StepBar from "./StepBar";
 
 interface Props {
   message: ChatMessage;
   isStreaming?: boolean;
   /** 当前轮停在审批中断：还不算完成，不显示"用时"页脚 */
   isInterrupted?: boolean;
-  showToolCalls?: boolean;
-  /** 仅最后一条 assistant 消息携带：本轮的实时状态 */
-  live?: {
-    activityLabel: string;
-    lastEventAt: number;
-    phase: string;
-    phaseLabel: string;
-  };
+  onSelectTool: (id: string) => void;
+  onOpenArtifact: (artifact: ChatArtifact) => void;
 }
-
-// 内部结构化调用不是业务工具，历史消息里也可能有，一并过滤
-const INTERNAL_TOOL_RE = /order_?intent/i;
-
-// 这些工具正在运行时，产物往往还没落成链接；给用户一个"在生成"的反馈
-const FILE_GENERATING_TOOLS = new Set([
-  "generate_document",
-  "generate_table_report",
-  "download_sandbox_file",
-  "generate_chart",
-]);
-
-/** 整轮用时：10 秒内保留一位小数，1 分钟内取整，超过则按分秒 */
-function formatDuration(ms: number): string {
-  const seconds = ms / 1000;
-  if (seconds < 10) return `${seconds.toFixed(1)}s`;
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const total = Math.round(seconds);
-  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
-}
-
-type ProcessStatus = "streaming" | "done" | "interrupted" | "error";
 
 function MessageBubble({
   message,
   isStreaming,
   isInterrupted,
-  showToolCalls = true,
-  live,
+  onSelectTool,
+  onOpenArtifact,
 }: Props) {
   const isUser = message.role === "user";
-  // 流式期间每帧都对全文跑正则提取产物代价很高；延后到浏览器空闲时再算。
-  // 只影响产物面板的更新时机，正文仍然使用实时 content。
-  const deferredContent = useDeferredValue(message.content);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -67,118 +35,39 @@ function MessageBubble({
     };
   }, []);
 
-  // 有 parts 就按真实顺序还原；旧消息回退成"工具在上、正文在下"。
-  // 注意：这里保留原始 parts 索引，否则旧消息的 finalStartIndex 会因为
-  // 数组前移而切错；内部工具在 visibleParts 阶段统一过滤。
-  const parts = useMemo<MessagePart[]>(() => {
+  // 正文按真实 part 顺序取文本；工具交给上方的步骤条，不再内联成卡片。
+  const answerTexts = useMemo(() => {
     if (message.parts && message.parts.length > 0) {
-      return message.parts;
+      const finalStart = message.finalStartIndex ?? 0;
+      return message.parts
+        .map((part: MessagePart, index) => ({ part, index }))
+        .filter(
+          (item) =>
+            item.part.type === "text" &&
+            item.index >= finalStart &&
+            item.part.text.trim().length > 0
+        )
+        .map((item) => (item.part as { type: "text"; text: string }).text);
     }
+    return message.content.trim() ? [message.content] : [];
+  }, [message.parts, message.finalStartIndex, message.content]);
 
-    const toolParts: MessagePart[] = (message.toolCalls ?? [])
-      .filter((tc) => !INTERNAL_TOOL_RE.test(tc.name))
-      .map((tc): MessagePart => ({ type: "tool", call: tc }));
-
-    if (!message.content) return toolParts;
-    const textPart: MessagePart = { type: "text", text: message.content };
-    return [...toolParts, textPart];
-  }, [message.parts, message.toolCalls, message.content]);
-
-  // 旧历史兼容：早期有评审修订的消息用 finalStartIndex 标终稿起点。
-  // 新消息不再产生该字段，全部正文就是答案。
-  const finalStart = message.finalStartIndex ?? 0;
-
-  // 正文按真实 part 顺序展示：tool 仍在对话里，text 只保留终稿。
-  // 旧历史消息的 finalStartIndex 只用于跳过正文草稿，不隐藏工具调用。
-  const visibleParts = useMemo(
-    () =>
-      parts.filter((part, idx) => {
-        if (part.type === "tool") return !INTERNAL_TOOL_RE.test(part.call.name);
-        return idx >= finalStart && part.text.trim().length > 0;
-      }),
-    [parts, finalStart]
-  );
-  const toolCalls = useMemo(
-    () =>
-      visibleParts
-        .filter((p): p is { type: "tool"; call: ToolCallInfo } => p.type === "tool")
-        .map((p) => p.call),
-    [visibleParts]
-  );
-  const answerTexts = useMemo(
-    () =>
-      visibleParts
-        .filter((p) => p.type === "text")
-        .map((p) => p.text)
-        .filter((t) => t.trim()),
-    [visibleParts]
-  );
-  const lastTextIndex = useMemo(
-    () =>
-      visibleParts.reduce(
-        (last, part, idx) => (part.type === "text" ? idx : last),
-        -1
-      ),
-    [visibleParts]
-  );
-
+  const tools = useMemo(() => toolsOfMessage(message), [message]);
   const hasAnswerText = answerTexts.length > 0;
-  const hasProcess = !!isStreaming || !!isInterrupted || toolCalls.length > 0;
-  const showAnswerTailDots = !!isStreaming;
-
-  const status: ProcessStatus = isInterrupted
-    ? "interrupted"
-    : live?.activityLabel === "执行中断"
-      ? "error"
-      : isStreaming
-        ? "streaming"
-        : "done";
-
-  // 复制只复制答案区实际展示的内容
   const copyText = answerTexts.join("\n\n");
 
-  const handleCopy = useCallback(async () => {
-    if (!copyText) return;
-    try {
-      // navigator.clipboard 在非安全上下文可能整体不存在，属性访问本身就会抛错
-      if (!navigator.clipboard) return;
-      await navigator.clipboard.writeText(copyText);
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板不可用（权限/非安全上下文等）时静默失败，不打断阅读
-    }
-  }, [copyText]);
-
-  // 正文和工具结果里的下载链接都收进产物面板；纯函数可在 SSR 下运行
-  const artifacts = useMemo(
-    () =>
-      extractChatArtifacts({
-        content: deferredContent,
-        toolCalls: message.toolCalls,
-      }),
-    [deferredContent, message.toolCalls]
-  );
-
-  const generating = (message.toolCalls ?? []).some(
-    (tc) => tc.status === "running" && FILE_GENERATING_TOOLS.has(tc.name)
-  );
-  const showArtifactArea = !isUser && (artifacts.length > 0 || generating);
-
-  // 整轮用时只在起止时间都落定后展示；旧历史消息没有时间戳就跳过
   const duration =
     message.startedAt &&
     message.endedAt &&
     message.endedAt >= message.startedAt
       ? message.endedAt - message.startedAt
       : null;
-  // 底部信息条：正文流完之后才有意义，流式/等待确认期间保持安静
+
   const showFooter =
     !isUser &&
     !isStreaming &&
     !isInterrupted &&
-    (duration !== null || toolCalls.length > 0 || !!copyText);
+    (duration !== null || copyText.length > 0);
 
   const sourceLabel =
     message.source === "analyst"
@@ -187,99 +76,82 @@ function MessageBubble({
         ? "采购订单专家"
         : null;
 
+  const handleCopy = useCallback(async () => {
+    if (!copyText) return;
+    try {
+      if (!navigator.clipboard) return;
+      await navigator.clipboard.writeText(copyText);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // 剪贴板不可用时静默失败，不打断阅读
+    }
+  }, [copyText]);
+
   if (isUser) {
     return (
-      <div className="flex flex-row-reverse gap-3">
-        <div className="w-7 h-7 rounded-full bg-surface border border-hairline flex items-center justify-center shrink-0 mt-0.5">
-          <User size={14} strokeWidth={1.5} className="text-ink-3" />
-        </div>
-        <div className="max-w-[80%] sm:max-w-[70%] rounded-[14px] rounded-br-[4px] bg-accent px-3.5 py-2.5 shadow-lift">
-          <p className="text-[14px] leading-[1.65] text-white whitespace-pre-wrap break-words">
-            {message.content}
-          </p>
+      <div className="flex justify-end">
+        <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-[14px] bg-surface-subtle px-4 py-3 text-[15px] leading-[1.75] text-ink">
+          {message.content}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex gap-3">
-      <div className="w-7 h-7 rounded-full bg-surface border border-hairline flex items-center justify-center shrink-0 mt-0.5">
-        <Bot size={14} strokeWidth={1.5} className="text-accent" />
-      </div>
+    <div className="min-w-0">
+      <StepBar
+        message={message}
+        streaming={isStreaming}
+        onSelectTool={onSelectTool}
+        onOpenArtifact={onOpenArtifact}
+      />
 
-      {/* 正文不套卡片：回答再长也不会被包成一个长条边框 */}
-      <div className="min-w-0 flex-1 pt-1 flex flex-col gap-2">
-        {/* 执行状态：一行摘要；工具卡片本身按顺序留在对话里 */}
-        {hasProcess && (
-          <ProcessHeader
-            status={status}
-            lastEventAt={live?.lastEventAt ?? 0}
-            startedAt={message.startedAt}
-            endedAt={message.endedAt}
-            stepCount={toolCalls.length}
-            hasAnswerText={hasAnswerText}
-          />
-        )}
+      {answerTexts.map((text, index) => (
+        <div
+          key={`answer-${index}`}
+          className={`markdown-body ${tools.length > 0 ? "mt-1.5" : ""}`}
+        >
+          <StreamingMarkdown text={text} />
+          {index === answerTexts.length - 1 && isStreaming && (
+            <BubblingDots className="ml-1 align-middle text-ink-3" />
+          )}
+        </div>
+      ))}
 
-        {/* 答案区：只展示最终正文；工具调用按 part 顺序内联展示 */}
-        {visibleParts.map((part, idx) => {
-          if (part.type === "text") {
-            return (
-              <div key={`answer-${idx}`} className="markdown-body">
-                <StreamingMarkdown text={part.text} />
-                {idx === lastTextIndex && showAnswerTailDots && (
-                  <BubblingDots className="text-accent ml-1 align-middle" />
-                )}
-              </div>
-            );
-          }
-          if (!showToolCalls) return null;
-          return (
-            <div
-              key={`tool-${part.call.id || "call"}-${idx}`}
-              className="rounded-[8px] border border-hairline bg-surface/40 px-1.5 py-0.5"
+      {!hasAnswerText && isStreaming && (
+        <div className="mt-1.5 flex items-center gap-2 text-[11px] text-ink-3">
+          <BubblingDots className="text-ink-3" />
+          <span>正在整理</span>
+        </div>
+      )}
+
+      {sourceLabel && message.source !== "main" && hasAnswerText && (
+        <span className="mt-1.5 block font-mono text-[10px] text-ink-3">
+          来源 {sourceLabel}
+        </span>
+      )}
+
+      {showFooter && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-ink-3">
+          {duration !== null && (
+            <span className="font-mono tnum">
+              用时 {formatRunDuration(duration)}
+            </span>
+          )}
+          {copyText && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="ml-auto inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[10px] hover:bg-surface-subtle"
             >
-              <ToolCallDisplay toolCall={part.call} />
-            </div>
-          );
-        })}
-
-        {/* 生成的产物：正文为空时也单独显示，避免只剩一个空气泡 */}
-        {showArtifactArea && (
-          <div className={hasAnswerText ? "mt-1" : ""}>
-            <ArtifactPanel artifacts={artifacts} generating={generating} />
-          </div>
-        )}
-
-        {/* 来源标识 */}
-        {sourceLabel && message.source !== "main" && (
-          <span className="font-mono text-[11px] text-ink-3">来源 {sourceLabel}</span>
-        )}
-
-        {/* 收尾信息条：用时、步骤数和复制入口 */}
-        {showFooter && (
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-3">
-            {duration !== null && (
-              <span className="font-mono tnum">用时 {formatDuration(duration)}</span>
-            )}
-            {toolCalls.length > 0 && (
-              <span className="font-mono tnum">{toolCalls.length} 个步骤</span>
-            )}
-            <div className="ml-auto flex items-center gap-0.5">
-              {copyText && (
-                <button
-                  onClick={handleCopy}
-                  className="h-6 px-1.5 rounded-[4px] hover:bg-raised/60 transition-colors inline-flex items-center gap-1"
-                >
-                  {copied ? <Check size={11} /> : <Copy size={11} />}
-                  {copied ? "已复制" : "复制"}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+              {copied ? <Check size={10} /> : <Copy size={10} />}
+              {copied ? "已复制" : "复制"}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

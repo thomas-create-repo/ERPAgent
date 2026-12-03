@@ -25,7 +25,7 @@ export default function CapabilityCard({ card, onClick }: Props) {
   return (
     <button
       onClick={() => onClick(card.prompt)}
-      className="group flex items-center gap-3 w-full px-4 py-3.5 text-left bg-surface border border-hairline rounded-card shadow-lift hover:border-accent/35 transition-[border-color] duration-150 ease-quiet"
+      className="group flex items-center gap-3 w-full px-4 py-3 text-left bg-surface border border-hairline rounded-card shadow-lift hover:border-accent/35 transition-[border-color] duration-150 ease-quiet"
     >
       <span className="flex items-center justify-center w-8 h-8 shrink-0 rounded-[8px] border border-hairline bg-paper text-ink-3 group-hover:text-accent transition-colors duration-150 ease-quiet">
         <Icon size={16} strokeWidth={1.5} />
@@ -35,7 +35,7 @@ export default function CapabilityCard({ card, onClick }: Props) {
         <span className="block text-[14px] font-medium leading-[1.4] text-ink">
           {card.title}
         </span>
-        <span className="mt-0.5 block truncate text-[12.5px] leading-[1.5] text-ink-3">
+        <span className="mt-0.5 block truncate text-[12px] leading-[1.5] text-ink-3">
           {card.description}
         </span>
       </span>

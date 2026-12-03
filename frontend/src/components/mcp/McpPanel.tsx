@@ -1,8 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { useMcp } from "@/hooks/useMcp";
+import { useEffect } from "react";
+import { Server, X } from "lucide-react";
 import { McpServer } from "@/lib/api";
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  servers: McpServer[];
+  loading: boolean;
+  error: string | null;
+  message: string | null;
+  onRefresh: () => void;
+  onToggle: (name: string, enabled: boolean) => void;
+}
 
 function ServerSwitch({
   server,
@@ -18,28 +29,28 @@ function ServerSwitch({
       aria-checked={server.enabled}
       disabled={server.locked}
       onClick={() => onToggle(!server.enabled)}
-      className="flex items-center justify-between w-full py-1.5 group disabled:cursor-not-allowed"
+      className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed"
       title={server.locked ? "内置服务，不可禁用" : ""}
     >
-      <span className="flex flex-col items-start min-w-0 mr-2">
+      <span className="flex min-w-0 flex-col items-start">
         <span
-          className={`text-[12px] truncate ${
-            server.enabled ? "text-ink-2" : "text-ink-3"
+          className={`truncate text-[13px] ${
+            server.enabled ? "text-ink" : "text-ink-3"
           }`}
         >
           {server.name}
         </span>
-        <span className="font-mono text-[10px] text-ink-3 tnum">
+        <span className="font-mono text-[11px] text-ink-3 tnum">
           {server.tool_count} 个工具
         </span>
       </span>
       <span
-        className={`relative w-7 h-4 shrink-0 rounded-full transition-colors duration-150 ease-quiet ${
-          server.enabled ? "bg-accent" : "bg-raised"
+        className={`relative h-4 w-7 shrink-0 rounded-full transition-colors duration-150 ${
+          server.enabled ? "bg-primary" : "bg-raised"
         }`}
       >
         <span
-          className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-surface shadow-knob transition-transform duration-150 ease-quiet ${
+          className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-surface shadow-knob transition-transform duration-150 ${
             server.enabled ? "translate-x-3" : "translate-x-0"
           }`}
         />
@@ -48,70 +59,96 @@ function ServerSwitch({
   );
 }
 
-export default function McpPanel() {
-  const [open, setOpen] = useState(false);
-  const { servers, loading, error, message, refresh, toggle } = useMcp();
-  const enabledCount = servers.filter((s) => s.enabled).length;
+export default function McpPanel({
+  open,
+  onOpenChange,
+  servers,
+  loading,
+  error,
+  message,
+  onRefresh,
+  onToggle,
+}: Props) {
+  const enabledCount = servers.filter((server) => server.enabled).length;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onOpenChange]);
+
+  if (!open) return null;
 
   return (
-    <div className="border-t border-hairline">
-      {/* 折叠头 */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex items-center justify-between w-full px-4 py-3 hover:bg-surface transition-colors duration-100 ease-quiet"
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 overlay-soft"
+        onClick={() => onOpenChange(false)}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="MCP 服务"
+        className="relative flex max-h-[70vh] w-[min(440px,calc(100vw-2rem))] flex-col rounded-xl border border-hairline bg-surface shadow-lift"
       >
-        <span className="flex items-center gap-2">
-          <span className="text-[11px] text-ink-3">MCP 服务</span>
-          <span className="font-mono text-[10px] text-ink-3 tnum">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-4">
+          <Server size={14} strokeWidth={1.5} className="text-ink-3" />
+          <span className="text-[14px] font-semibold text-ink">MCP 服务</span>
+          <span className="font-mono text-[11px] text-ink-3 tnum">
             {enabledCount}/{servers.length}
           </span>
-        </span>
-        <svg
-          className={`w-3 h-3 text-ink-3 transition-transform duration-150 ease-quiet ${
-            open ? "rotate-180" : ""
-          }`}
-          viewBox="0 0 12 12"
-          fill="none"
-        >
-          <path
-            d="M3 4.5L6 7.5L9 4.5"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-
-      {/* 展开内容 */}
-      {open && (
-        <div className="px-4 pb-3">
-          {loading && servers.length === 0 && (
-            <span className="text-[11px] text-ink-3">加载中…</span>
-          )}
-          {error && (
-            <span className="block text-[11px] text-red-600 mb-1">{error}</span>
-          )}
-          {message && (
-            <span className="block text-[11px] text-accent mb-1">{message}</span>
-          )}
-          {servers.map((s) => (
-            <ServerSwitch
-              key={s.name}
-              server={s}
-              onToggle={(enabled) => void toggle(s.name, enabled)}
-            />
-          ))}
           <button
             type="button"
-            onClick={() => void refresh()}
-            className="mt-1 text-[10px] text-ink-3 hover:text-ink-2"
+            onClick={() => onOpenChange(false)}
+            aria-label="关闭"
+            className="ml-auto flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-3 hover:bg-surface-subtle hover:text-ink"
+          >
+            <X size={15} strokeWidth={1.5} />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          {loading && servers.length === 0 && (
+            <p className="px-2 py-3 text-[11px] text-ink-3">加载中…</p>
+          )}
+          {error && (
+            <p className="px-2 py-1 text-[11px] text-negative">{error}</p>
+          )}
+          {message && (
+            <p className="px-2 py-1 text-[11px] text-success">{message}</p>
+          )}
+          {servers.map((server) => (
+            <ServerSwitch
+              key={server.name}
+              server={server}
+              onToggle={(enabled) => onToggle(server.name, enabled)}
+            />
+          ))}
+          {!loading && !error && servers.length === 0 && (
+            <p className="px-2 py-3 text-[11px] text-ink-3">
+              还没有配置 MCP 服务
+            </p>
+          )}
+        </div>
+
+        <footer className="flex h-11 shrink-0 items-center justify-between border-t border-hairline px-4">
+          <span className="text-[11px] text-ink-3">内置服务不可禁用</span>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="h-7 rounded-[7px] px-2 text-[11px] text-ink-2 hover:bg-surface-subtle"
           >
             刷新列表
           </button>
-        </div>
-      )}
+        </footer>
+      </div>
     </div>
   );
 }

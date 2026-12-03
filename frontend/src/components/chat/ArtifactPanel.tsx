@@ -57,7 +57,7 @@ const TEXT_KINDS: ReadonlySet<ArtifactKind> = new Set([
 ]);
 
 const ACTION_CLASS =
-  "h-6 px-1.5 flex items-center gap-1 rounded-[4px] text-[11.5px] text-ink-2 hover:bg-raised transition-colors duration-150 ease-quiet";
+  "h-6 px-1.5 flex items-center gap-1 rounded-[4px] text-[12px] text-ink-2 hover:bg-raised transition-colors duration-150 ease-quiet";
 
 /**
  * “新标签打开”去哪：
@@ -299,11 +299,11 @@ function ArtifactRow({
       >
         {artifact.filename}
       </span>
-      <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
+      <span className="shrink-0 font-mono text-[11px] text-ink-3">
         {meta.label}
       </span>
       {artifact.sizeLabel && (
-        <span className="shrink-0 font-mono text-[10.5px] text-ink-3 tnum">
+        <span className="shrink-0 font-mono text-[11px] text-ink-3 tnum">
           {artifact.sizeLabel}
         </span>
       )}

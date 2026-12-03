@@ -36,13 +36,13 @@ interface Props {
 
 /**
  * 空状态：左对齐的一段说明 + 四个入口。
- * 不再整体垂直居中——居中的一小块放在大画布中间，会显得页面是空的。
+ * 内容在可用区域里居中，上下留白相等，不靠负 margin 把版心往上顶。
  */
 export default function WelcomeScreen({ onPromptClick }: Props) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      {/* 垂直居中但略偏上：既不是贴顶留一大片空白，也不是正中的"悬浮小方块" */}
-      <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center px-6 pt-16 pb-20 -mt-6">
+      {/* 上下等距居中：既不贴顶，也不在输入框上方留一整块空白 */}
+      <div className="mx-auto flex min-h-full w-full max-w-[880px] flex-col justify-center px-5 py-12">
         <p className="font-mono text-[11px] leading-none text-ink-3">采购工作台</p>
 
         <h1 className="mt-3 text-[26px] font-semibold leading-[1.35] text-ink">

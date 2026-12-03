@@ -20,7 +20,7 @@ export default function HistoryList({
 }: Props) {
   if (conversations.length === 0) {
     return (
-      <div className="flex-1 flex items-start justify-center px-4 pt-6">
+      <div className="flex flex-1 items-center justify-center px-4">
         <p className="text-[12px] text-ink-3">暂无会话记录</p>
       </div>
     );

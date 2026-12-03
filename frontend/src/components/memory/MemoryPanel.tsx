@@ -1,14 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   Brain,
   Check,
+  Clock3,
+  Lightbulb,
   Pencil,
+  Pin,
   RefreshCw,
   Search,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import {
   MemoryItem,
@@ -24,23 +29,76 @@ import {
   updateMemoryItem,
   clearMemory,
 } from "@/lib/api";
+import ConfirmDialog from "@/components/common/ConfirmDialog";
 
-const TYPE_LABEL: Record<string, string> = {
-  semantic: "事实",
-  episodic: "情节",
-  procedural: "经验",
+const TYPE_META: Record<
+  string,
+  { label: string; color: string; icon: LucideIcon }
+> = {
+  semantic: { label: "事实", color: "var(--inspect)", icon: BookOpen },
+  episodic: { label: "情节", color: "var(--visualize)", icon: Clock3 },
+  procedural: { label: "经验", color: "var(--query)", icon: Lightbulb },
 };
+
+function typeMeta(type: string) {
+  return (
+    TYPE_META[type] ?? {
+      label: type,
+      color: "var(--text-tertiary)",
+      icon: BookOpen,
+    }
+  );
+}
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return "";
   return value.slice(0, 10);
 }
 
-function Badge({ children }: { children: React.ReactNode }) {
+function TypeTile({ type }: { type: string }) {
+  const { color, icon: Icon } = typeMeta(type);
   return (
-    <span className="inline-flex items-center h-5 px-1.5 rounded-[4px] bg-raised text-[10px] text-ink-3">
-      {children}
+    <span
+      className="mt-px flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border"
+      style={{
+        color,
+        borderColor: `color-mix(in srgb, ${color} 24%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color} 10%, var(--surface))`,
+      }}
+    >
+      <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
     </span>
+  );
+}
+
+function IconAction({
+  label,
+  onClick,
+  disabled,
+  danger,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className={`flex h-6 w-6 items-center justify-center rounded-[5px] text-ink-3 transition-colors disabled:opacity-40 ${
+        danger
+          ? "hover:bg-negative-soft hover:text-negative"
+          : "hover:bg-surface-subtle hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -52,8 +110,10 @@ function MemoryRow({
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [draft, setDraft] = useState(item.content);
   const [busy, setBusy] = useState(false);
+  const meta = typeMeta(item.type);
 
   const save = async () => {
     if (!draft.trim()) return;
@@ -68,7 +128,7 @@ function MemoryRow({
   };
 
   const remove = async () => {
-    if (!window.confirm("确定删除这条记忆？删除后无法恢复。")) return;
+    setConfirmOpen(false);
     setBusy(true);
     try {
       await deleteMemoryItem(item.id);
@@ -79,81 +139,117 @@ function MemoryRow({
   };
 
   return (
-    <div className="py-2.5 border-b border-hairline last:border-b-0">
-      <div className="flex items-center gap-2 flex-wrap">
-        <Badge>{TYPE_LABEL[item.type] ?? item.type}</Badge>
-        {item.category ? <Badge>{item.category}</Badge> : null}
-        {item.pinned ? <Badge>常驻</Badge> : null}
-        <span className="text-[12px] text-ink-2 min-w-0 truncate">
-          {item.subject || item.key || "未命名"}
-        </span>
-        <span className="ml-auto font-mono text-[10px] text-ink-3 tnum">
-          {formatDate(item.updated_at)}
-        </span>
-        <span className="font-mono text-[10px] text-ink-3 tnum">
-          {Math.round(item.confidence * 100)}%
-        </span>
-      </div>
+    <div className="group border-b border-hairline px-1 py-3.5 last:border-b-0">
+      <div className="flex items-start gap-2.5">
+        <TypeTile type={item.type} />
 
-      {editing ? (
-        <div className="mt-1.5">
-          <textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            rows={3}
-            className="w-full resize-y rounded-[5px] border border-hairline bg-surface px-2 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
-          />
-          <div className="mt-1 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void save()}
-              className="h-6 px-2 rounded-[4px] bg-accent text-white text-[11px] disabled:opacity-50"
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate text-[13px] font-medium text-ink">
+              {item.subject || item.key || "未命名"}
+            </span>
+            {item.pinned && (
+              <Pin
+                size={10}
+                strokeWidth={1.8}
+                className="shrink-0 text-ink-3"
+                aria-label="常驻"
+              />
+            )}
+            <span
+              className="ml-auto shrink-0 font-mono text-[10px] text-ink-3 tnum"
+              title="置信度"
             >
-              保存
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(false);
-                setDraft(item.content);
-              }}
-              className="h-6 px-2 rounded-[4px] text-ink-3 text-[11px] hover:bg-raised"
-            >
-              取消
-            </button>
+              {Math.round(item.confidence * 100)}%
+            </span>
           </div>
-        </div>
-      ) : (
-        <p className="mt-1 text-[12px] leading-5 text-ink-2 whitespace-pre-wrap break-words">
-          {item.content}
-        </p>
-      )}
 
-      <div className="mt-1 flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => setEditing((v) => !v)}
-          className="h-6 px-1.5 rounded-[4px] text-ink-3 hover:bg-raised hover:text-ink-2 inline-flex items-center gap-1"
-          aria-label="编辑"
-        >
-          <Pencil size={11} strokeWidth={1.5} />
-          <span className="text-[10px]">编辑</span>
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void remove()}
-          className="h-6 px-1.5 rounded-[4px] text-ink-3 hover:bg-negative-soft hover:text-negative inline-flex items-center gap-1 disabled:opacity-50"
-          aria-label="删除"
-        >
-          <Trash2 size={11} strokeWidth={1.5} />
-          <span className="text-[10px]">删除</span>
-        </button>
-        {item.invalidated_at ? (
-          <span className="ml-auto text-[10px] text-ink-3">已失效</span>
-        ) : null}
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-ink-3">
+            <span className="shrink-0" style={{ color: meta.color }}>
+              {meta.label}
+            </span>
+            {item.category ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="min-w-0 truncate">{item.category}</span>
+              </>
+            ) : null}
+            {item.updated_at ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0 tnum">
+                  {formatDate(item.updated_at)}
+                </span>
+              </>
+            ) : null}
+            {item.invalidated_at ? (
+              <span className="shrink-0 text-negative">已失效</span>
+            ) : null}
+
+            <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+              <IconAction
+                label="编辑"
+                onClick={() => setEditing((value) => !value)}
+              >
+                <Pencil size={12} strokeWidth={1.6} />
+              </IconAction>
+              <IconAction
+                label="删除"
+                danger
+                disabled={busy}
+                onClick={() => setConfirmOpen(true)}
+              >
+                <Trash2 size={12} strokeWidth={1.6} />
+              </IconAction>
+            </span>
+          </div>
+
+          {editing ? (
+            <div className="mt-2">
+              <textarea
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                rows={3}
+                className="w-full resize-y rounded-lg border border-hairline bg-surface-subtle px-2.5 py-2 text-[13px] leading-[1.65] text-ink outline-none focus:border-hairline-strong focus:bg-surface"
+              />
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void save()}
+                  className="h-7 rounded-[7px] bg-primary px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-primary-light disabled:opacity-50"
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false);
+                    setDraft(item.content);
+                  }}
+                  className="h-7 rounded-[7px] px-2 text-[11px] text-ink-3 transition-colors hover:bg-surface-subtle hover:text-ink-2"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1.5 text-[13px] leading-[1.7] text-ink-2 whitespace-pre-wrap break-words">
+              {item.content}
+            </p>
+          )}
+        </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="删除这条记忆"
+        description="删除后无法恢复，后续对话也不会再引用它。"
+        confirmLabel="删除"
+        tone="danger"
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void remove()}
+      />
     </div>
   );
 }
@@ -182,37 +278,63 @@ function ReviewRow({
   };
 
   return (
-    <div className="py-2.5 border-b border-hairline last:border-b-0">
-      <div className="flex items-center gap-2">
-        <Badge>待确认</Badge>
-        {category ? <Badge>{category}</Badge> : null}
-        <span className="text-[12px] text-ink-2 truncate">{subject || "未命名"}</span>
-        <span className="ml-auto font-mono text-[10px] text-ink-3 tnum">
-          {formatDate(review.created_at)}
+    <div className="group border-b border-hairline px-1 py-3.5 last:border-b-0">
+      <div className="flex items-start gap-2.5">
+        <span
+          className="mt-px flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border"
+          style={{
+            color: "var(--warning)",
+            borderColor: "color-mix(in srgb, var(--warning) 20%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--warning) 8%, var(--surface))",
+          }}
+        >
+          <Clock3 size={14} strokeWidth={1.7} aria-hidden="true" />
         </span>
-      </div>
-      <p className="mt-1 text-[12px] leading-5 text-ink-2 whitespace-pre-wrap break-words">
-        {content}
-      </p>
-      <div className="mt-1 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void decide("approve")}
-          className="h-6 px-2 rounded-[4px] bg-accent text-white text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
-        >
-          <Check size={11} strokeWidth={1.5} />
-          确认写入
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void decide("reject")}
-          className="h-6 px-2 rounded-[4px] border border-hairline text-ink-3 text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
-        >
-          <X size={11} strokeWidth={1.5} />
-          忽略
-        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[12px] font-medium text-warning">待确认</span>
+            {category ? (
+              <>
+                <span className="text-[11px] text-ink-3">·</span>
+                <span className="min-w-0 truncate text-[11px] text-ink-3">
+                  {category}
+                </span>
+              </>
+            ) : null}
+            <span className="ml-auto shrink-0 font-mono text-[10px] text-ink-3 tnum">
+              {formatDate(review.created_at)}
+            </span>
+          </div>
+
+          <p className="mt-0.5 truncate text-[13px] font-medium text-ink">
+            {subject || "未命名"}
+          </p>
+          <p className="mt-1.5 text-[13px] leading-[1.7] text-ink-2 whitespace-pre-wrap break-words">
+            {content}
+          </p>
+
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void decide("approve")}
+              className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-primary px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-primary-light disabled:opacity-50"
+            >
+              <Check size={11} strokeWidth={2} />
+              写入
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void decide("reject")}
+              className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-hairline px-2.5 text-[11px] text-ink-2 transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            >
+              <X size={11} strokeWidth={2} />
+              忽略
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -234,26 +356,38 @@ function EventRow({ event }: { event: MemoryEvent }) {
     .join(" · ");
 
   return (
-    <div className="py-2.5 border-b border-hairline last:border-b-0">
-      <div className="flex items-center gap-2">
-        <Badge>{event.kind}</Badge>
-        <span className="text-[11px] text-ink-3">
+    <div className="flex items-start gap-2.5 border-b border-hairline px-1 py-3 last:border-b-0">
+      <span
+        aria-hidden="true"
+        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-3"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[12px] text-ink-2">{event.kind}</span>
+          <span className="ml-auto shrink-0 font-mono text-[10px] text-ink-3 tnum">
+            {formatDate(event.created_at)}
+          </span>
+        </div>
+        <p className="mt-0.5 text-[11px] leading-[1.6] text-ink-3">
           {bits.length > 0 ? bits.join(" · ") : "无新增"}
-        </span>
-        <span className="ml-auto font-mono text-[10px] text-ink-3 tnum">
-          {formatDate(event.created_at)}
-        </span>
+          {dropText ? ` · 过滤 ${dropText}` : ""}
+        </p>
       </div>
-      {dropText ? (
-        <p className="mt-1 text-[11px] text-ink-3">过滤：{dropText}</p>
-      ) : null}
     </div>
   );
 }
 
-export default function MemoryPanel() {
-  const [open, setOpen] = useState(false);
-  const [modal, setModal] = useState(false);
+interface MemoryPanelProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCountsChange?: (counts: { total: number; pending: number }) => void;
+}
+
+export default function MemoryPanel({
+  open,
+  onOpenChange,
+  onCountsChange,
+}: MemoryPanelProps) {
   const [tab, setTab] = useState<"items" | "reviews" | "events">("items");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -261,7 +395,9 @@ export default function MemoryPanel() {
   const [reviews, setReviews] = useState<MemoryReview[]>([]);
   const [events, setEvents] = useState<MemoryEvent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const [error, setError] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -283,220 +419,247 @@ export default function MemoryPanel() {
   }, [query]);
 
   useEffect(() => {
-    if (modal) void load();
-  }, [modal, load]);
+    if (open) void load();
+  }, [open, load]);
 
+  // 输入停顿后自动搜索；回车只是立即触发一次
   useEffect(() => {
-    if (open && !data) void load();
-  }, [open, data, load]);
+    const timer = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // 弹层是最高一层：Esc/Tab 只作用在弹层内，关闭后归还焦点
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+
+    const onKey = (event: KeyboardEvent) => {
+      // 内部还有确认弹层时，让确认弹层接管键盘
+      if (document.querySelector('[role="alertdialog"]')) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onOpenChange(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const nodes = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!nodes || nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      previous?.focus?.();
+    };
+  }, [open, onOpenChange]);
 
   const refresh = () => void load();
   const pending = reviews.length;
-  const total = data?.stats?.total ?? data?.items.length ?? 0;
+  const total = data?.total ?? data?.stats?.total ?? data?.items.length ?? 0;
+
+  useEffect(() => {
+    // 只在弹层加载完成后回写；搜索态下的 total 是过滤结果，不能覆盖总数
+    if (!open || query.trim()) return;
+    onCountsChange?.({ total, pending });
+  }, [open, query, total, pending, onCountsChange]);
+
+  if (!open) return null;
+
+  const tabs = [
+    ["items", "记忆", 0],
+    ["reviews", "待确认", pending],
+    ["events", "整合记录", 0],
+  ] as const;
 
   return (
-    <>
-      <div className="border-t border-hairline">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          className="flex items-center justify-between w-full px-4 py-3 hover:bg-surface transition-colors duration-100 ease-quiet"
-        >
-          <span className="flex items-center gap-2">
-            <Brain size={13} strokeWidth={1.5} className="text-ink-3" />
-            <span className="text-[11px] text-ink-3">长期记忆</span>
-            <span className="font-mono text-[10px] text-ink-3 tnum">{total}</span>
-            {pending > 0 ? (
-              <span className="inline-flex items-center h-4 px-1 rounded-[3px] bg-accent-soft text-accent font-mono text-[9px] tnum">
-                {pending}
-              </span>
-            ) : null}
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 overlay-soft"
+        onClick={() => onOpenChange(false)}
+        aria-hidden="true"
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="长期记忆"
+        tabIndex={-1}
+        className="relative flex max-h-[84vh] w-[min(820px,calc(100vw-2rem))] flex-col rounded-xl border border-hairline bg-surface shadow-lift outline-none"
+      >
+        <header className="flex h-14 shrink-0 items-center gap-2 px-4">
+          <Brain size={16} strokeWidth={1.6} className="text-ink-3" />
+          <h2 className="text-[15px] font-semibold text-ink">长期记忆</h2>
+          <span className="ml-0.5 inline-flex h-5 items-center rounded-full bg-surface-subtle px-2 font-mono text-[11px] text-ink-3 tnum">
+            {query.trim() ? `搜索到 ${total} 条` : `${total} 条`}
           </span>
-          <svg
-            className={`w-3 h-3 text-ink-3 transition-transform duration-150 ease-quiet ${
-              open ? "rotate-180" : ""
-            }`}
-            viewBox="0 0 12 12"
-            fill="none"
-          >
-            <path
-              d="M3 4.5L6 7.5L9 4.5"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-
-        {open ? (
-          <div className="px-4 pb-3">
+          {pending > 0 && (
+            <span className="inline-flex h-5 items-center rounded-full bg-warning/10 px-2 font-mono text-[11px] text-warning tnum">
+              {pending} 待确认
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => setModal(true)}
-              className="w-full h-7 rounded-[5px] border border-hairline text-[11px] text-ink-2 hover:bg-surface transition-colors duration-100 ease-quiet"
+              onClick={() => void load()}
+              className="flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-surface-subtle hover:text-ink"
+              aria-label="刷新"
+              title="刷新"
             >
-              查看 / 管理记忆
+              <RefreshCw size={14} strokeWidth={1.6} />
             </button>
-            <p className="mt-1.5 text-[10px] text-ink-3 leading-4">
-              偏好和画像会常驻，事实与近期任务按当前问题检索。
-            </p>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-surface-subtle hover:text-ink"
+              aria-label="关闭"
+              title="关闭"
+            >
+              <X size={15} strokeWidth={1.6} />
+            </button>
+          </div>
+        </header>
+
+        <div className="flex h-11 shrink-0 items-center gap-1 border-y border-hairline px-4">
+          {tabs.map(([key, label, count]) => {
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
+                  active
+                    ? "bg-primary text-white"
+                    : "text-ink-2 hover:bg-surface-subtle"
+                }`}
+              >
+                {label}
+                {count > 0 && (
+                  <span
+                    className={`font-mono text-[10px] tnum ${
+                      active ? "text-white/60" : "text-ink-3"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {tab === "items" ? (
+          <div className="shrink-0 px-4 pb-1 pt-3">
+            <div className="relative">
+              <Search
+                size={13}
+                strokeWidth={1.6}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+              />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") setQuery(search.trim());
+                }}
+                placeholder="搜索记忆"
+                aria-label="搜索记忆"
+                className="h-9 w-full rounded-[9px] border border-transparent bg-surface-subtle pl-8 pr-12 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-3 focus:border-hairline-strong focus:bg-surface"
+              />
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setQuery("");
+                  }}
+                  className="absolute right-2 top-1/2 h-6 -translate-y-1/2 rounded-[5px] px-1.5 text-[11px] text-ink-3 transition-colors hover:bg-surface hover:text-ink-2"
+                >
+                  清除
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-1">
+          {loading && !data ? (
+            <p className="py-6 text-center text-[12px] text-ink-3">加载中…</p>
+          ) : error ? (
+            <p className="py-6 text-center text-[12px] text-negative">{error}</p>
+          ) : tab === "items" ? (
+            data && data.items.length > 0 ? (
+              data.items.map((item) => (
+                <MemoryRow key={item.id} item={item} onChanged={refresh} />
+              ))
+            ) : (
+              <p className="py-6 text-center text-[12px] leading-5 text-ink-3">
+                还没有记忆。对话几轮后，或直接说“记住……”，这里就会出现。
+              </p>
+            )
+          ) : tab === "reviews" ? (
+            reviews.length > 0 ? (
+              reviews.map((review) => (
+                <ReviewRow key={review.id} review={review} onChanged={refresh} />
+              ))
+            ) : (
+              <p className="py-6 text-center text-[12px] leading-5 text-ink-3">
+                没有待确认的记忆。价格、审批、结算类事实会先出现在这里。
+              </p>
+            )
+          ) : events.length > 0 ? (
+            events.map((event) => <EventRow key={event.id} event={event} />)
+          ) : (
+            <p className="py-6 text-center text-[12px] leading-5 text-ink-3">
+              还没有整合记录。每 6 轮对话或空闲后会出现。
+            </p>
+          )}
+        </div>
+
+        <footer className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-hairline px-4">
+          <span className="text-[11px] text-ink-3">
+            删除是硬删除；系统冲突只会标记失效。
+          </span>
+          <button
+            type="button"
+            onClick={() => setClearOpen(true)}
+            className="h-7 rounded-[7px] px-2 text-[11px] text-ink-3 transition-colors hover:bg-negative-soft hover:text-negative"
+          >
+            清空全部
+          </button>
+        </footer>
       </div>
 
-      {modal ? (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-ink/30"
-            onClick={() => setModal(false)}
-            aria-hidden="true"
-          />
-          <div className="relative w-[min(780px,calc(100vw-2rem))] max-h-[82vh] flex flex-col rounded-[10px] border border-hairline bg-surface shadow-xl">
-            <div className="flex items-center gap-2 px-4 h-11 border-b border-hairline shrink-0">
-              <Brain size={14} strokeWidth={1.5} className="text-ink-3" />
-              <span className="text-[13px] text-ink">长期记忆</span>
-              <span className="font-mono text-[10px] text-ink-3 tnum">
-                {total} 条 · {pending} 待确认
-              </span>
-              <button
-                type="button"
-                onClick={() => void load()}
-                className="ml-auto w-7 h-7 inline-flex items-center justify-center rounded-[4px] text-ink-3 hover:bg-raised"
-                aria-label="刷新"
-              >
-                <RefreshCw size={13} strokeWidth={1.5} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setModal(false)}
-                className="w-7 h-7 inline-flex items-center justify-center rounded-[4px] text-ink-3 hover:bg-raised"
-                aria-label="关闭"
-              >
-                <X size={14} strokeWidth={1.5} />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1 px-4 h-9 border-b border-hairline shrink-0">
-              {(
-                [
-                  ["items", "记忆"],
-                  ["reviews", `待确认${pending ? ` (${pending})` : ""}`],
-                  ["events", "整合记录"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  className={`h-6 px-2 rounded-[4px] text-[11px] ${
-                    tab === key
-                      ? "bg-accent-soft text-accent"
-                      : "text-ink-3 hover:bg-raised"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {tab === "items" ? (
-              <div className="px-4 pt-2 shrink-0">
-                <div className="relative">
-                  <Search
-                    size={12}
-                    strokeWidth={1.5}
-                    className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-3"
-                  />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") setQuery(search);
-                    }}
-                    placeholder="搜索记忆，回车检索"
-                    className="w-full h-7 pl-7 pr-2 rounded-[5px] border border-hairline bg-surface text-[12px] text-ink outline-none focus:border-accent"
-                  />
-                </div>
-                {query ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery("");
-                      setSearch("");
-                    }}
-                    className="mt-1 text-[10px] text-ink-3 hover:text-ink-2"
-                  >
-                    清除搜索
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2">
-              {loading ? (
-                <p className="text-[12px] text-ink-3 py-4">加载中…</p>
-              ) : error ? (
-                <p className="text-[12px] text-negative py-4">{error}</p>
-              ) : tab === "items" ? (
-                data && data.items.length > 0 ? (
-                  data.items.map((item) => (
-                    <MemoryRow key={item.id} item={item} onChanged={refresh} />
-                  ))
-                ) : (
-                  <p className="text-[12px] text-ink-3 py-4">
-                    还没有记忆。对话几轮后，或直接说“记住……”，这里就会出现。
-                  </p>
-                )
-              ) : tab === "reviews" ? (
-                reviews.length > 0 ? (
-                  reviews.map((review) => (
-                    <ReviewRow key={review.id} review={review} onChanged={refresh} />
-                  ))
-                ) : (
-                  <p className="text-[12px] text-ink-3 py-4">
-                    没有待确认的记忆。价格、审批、结算类事实会先出现在这里。
-                  </p>
-                )
-              ) : events.length > 0 ? (
-                events.map((event) => (
-                  <EventRow key={event.id} event={event} />
-                ))
-              ) : (
-                <p className="text-[12px] text-ink-3 py-4">
-                  还没有整合记录。每 6 轮对话或空闲后会出现。
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-4 h-10 border-t border-hairline shrink-0">
-              <span className="text-[10px] text-ink-3">
-                删除是硬删除；系统冲突只会标记失效。
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      "确定清空当前用户的全部长期记忆？此操作不可恢复。"
-                    )
-                  ) {
-                    return;
-                  }
-                  void clearMemory("all")
-                    .then(refresh)
-                    .catch((exc) =>
-                      setError(exc instanceof Error ? exc.message : "清空失败")
-                    );
-                }}
-                className="h-6 px-2 rounded-[4px] text-[10px] text-ink-3 hover:bg-negative-soft hover:text-negative"
-              >
-                清空全部
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </>
+      <ConfirmDialog
+        open={clearOpen}
+        title="清空全部记忆"
+        description="当前用户的长期记忆会被全部删除，此操作不可恢复。"
+        confirmLabel="清空"
+        tone="danger"
+        onCancel={() => setClearOpen(false)}
+        onConfirm={() => {
+          setClearOpen(false);
+          void clearMemory("all")
+            .then(refresh)
+            .catch((exc) =>
+              setError(exc instanceof Error ? exc.message : "清空失败")
+            );
+        }}
+      />
+    </div>
   );
 }
