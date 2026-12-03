@@ -9,7 +9,7 @@ import pytest
 from erpflow.config import load_env
 
 # 手动验收脚本：默认不在单测里跑（缺服务时不必红灯，也避免误连外网/真实模型）
-pytestmark = pytest.mark.skip(reason="需要 Docker + MongoDB + 真实 LLM，属于手动验收脚本（见 evals/ 与 docs/AGENT_LIVE_TESTS_*.md）")
+pytestmark = pytest.mark.skip(reason="需要 Docker + PostgreSQL + 真实 LLM，属于手动验收脚本（见 evals/ 与 docs/AGENT_LIVE_TESTS_*.md）")
 
 load_env()
 
@@ -97,7 +97,7 @@ async def main():
     print("=" * 60)
     print("  端到端 Agent 测试")
     print("  前置条件: MCP Server 已启动 (port 9000)")
-    print("            MongoDB 已启动 (port 27017)")
+    print("            PostgreSQL 已启动 (port 5432)")
     print("=" * 60 + "\n")
 
     try:

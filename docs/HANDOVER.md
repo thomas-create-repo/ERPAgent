@@ -17,7 +17,7 @@ backend/
       chat_turn.py           chunk → SSE 事件、展示消息持久化
       langgraph_adapter.py   LangGraph SDK StreamPart → 统一输入
       sse.py                 SSE 线格式与响应头
-    repositories/            MongoDB 读写
+    repositories/            PostgreSQL 读写
   packages/harness/erpflow/
     agent/build.py           Agent / 中间件 / 工具装配
     middlewares/phase.py     planning / executing / result 阶段状态
@@ -43,7 +43,7 @@ frontend/
 
 ```bash
 # 依赖
-docker compose up -d mongo postgres
+docker compose up -d postgres
 cd backend && uv run langgraph dev --no-browser --no-reload   # :2024
 cd backend && uv run python -m app.gateway.app                # :8000
 cd frontend && npm install && npm run dev                     # :3000

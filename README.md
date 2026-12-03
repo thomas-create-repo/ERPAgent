@@ -27,7 +27,7 @@
 
 | 依赖 | 版本 | 用途 |
 |---|---|---|
-| Docker | 24+ | MongoDB、PostgreSQL、代码沙箱 |
+| Docker | 24+ | PostgreSQL、代码沙箱 |
 | Python | 3.13+ | 后端与 Mock ERP |
 | [uv](https://docs.astral.sh/uv/) | 最新 | 装 Python 依赖 |
 | Node.js | 18+ | 前端 |
@@ -39,15 +39,19 @@
 
 ```bash
 cp .env.example .env          # 先填 DEEPSEEK_API_KEY
-docker compose up -d mongo postgres
+docker compose up -d postgres
 ```
 
-`.env` 里两处改成容器地址（`.env.example` 默认就是这两个）：
+`.env` 里确认 PostgreSQL 连接（`.env.example` 默认值即可）：
 
 ```dotenv
-MONGODB_URI=mongodb://root:root123@localhost:27017/erp_agent?authSource=admin
 ERP_DB_URL=postgresql+psycopg2://postgres:postgres123@localhost:5432/erp_agent
+# Agent 状态库默认复用 ERP_DB_URL
+AGENT_DB_SCHEMA=agent_state
 ```
+
+会话、沙箱映射、LangGraph checkpoint 与 Store 都在 PostgreSQL 的
+`agent_state` schema 中；记忆在 `agent_memory` schema 中。
 
 ### 2. 构建沙箱镜像
 
@@ -174,12 +178,12 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   ├── app/                     # 网关层 app.*（不打包，python -m app.gateway.app）
 │   │   ├── gateway/             #   FastAPI 装配 + routers（chat / history / mcp）
 │   │   ├── services/            #   应用服务：Agent 会话、SSE 编排
-│   │   ├── repositories/        #   数据访问：Mongo / 会话消息
+│   │   ├── repositories/        #   数据访问：PostgreSQL / 会话消息
 │   │   └── mcp_server/          #   独立 MCP Server 进程（:9000，可选）
 │   ├── packages/harness/        # 核心层 erpflow-harness（可安装、可独立演进）
 │   │   └── erpflow/
 │   │       ├── graph.py         #   LangGraph Server 图入口（make_lead_agent）
-│   │       ├── checkpointer.py  #   checkpointer 工厂（Mongo / 内存兜底）
+│   │       ├── checkpointer.py  #   checkpointer 工厂（PostgreSQL / 内存兜底）
 │   │       ├── agent/           #   Agent 装配（build）+ 沙箱引导（bootstrap）
 │   │       ├── middlewares/     #   中间件（phase / 沙箱 / 记忆 / 审批等）
 │   │       ├── memory/          #   三层记忆
@@ -188,7 +192,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   │       ├── tools/           #   自定义工具 + MCP 客户端
 │   │       ├── integrations/erp #   ERP HTTP 客户端 + 23 个领域工具（唯一实现）
 │   │       ├── subagents/       #   YAML 声明式子 Agent
-│   │       ├── store.py         #   MongoDBStore + 进程级单例
+│   │       ├── store.py         #   PostgresStore + 进程级单例
 │   │       └── config/          #   配置单一入口：paths / sandbox / settings / llm
 │   ├── erp_mock/                # Mock ERP（FastAPI + PostgreSQL）+ 种子 SQL
 │   ├── skills/                  # 技能数据资产（按需加载）
@@ -201,7 +205,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 ├── docker/                      # 沙箱镜像 Dockerfile
 ├── evals/                       # 业务验收
 ├── docs/                        # 架构说明与验收记录
-├── compose.yaml                 # MongoDB / PostgreSQL
+├── compose.yaml                 # PostgreSQL / 沙箱镜像
 └── .env.example
 ```
 
@@ -220,7 +224,9 @@ ERP_BASE_URL=http://your-erp-host:8081
 确认后端是当前版本：旧版本只在流正常结束时才保存消息，切换会话会丢。现在用户消息即时入库、生成中定时保存、断流也会兜底保存。
 
 **数据库连不上**
-`docker compose ps` 看容器是否 healthy；`.env` 里的 `MONGODB_URI` 必须带 `authSource=admin` 和账号密码。
+`docker compose ps` 看 PostgreSQL 是否 healthy；`.env` 里的 `ERP_DB_URL`
+必须指向同一个库（默认 `erp_agent`）。首次启动会自动创建
+`agent_state` / `agent_memory` schema。
 
 ## 更多文档
 

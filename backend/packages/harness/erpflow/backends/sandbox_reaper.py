@@ -1,7 +1,7 @@
 """启动期孤儿清理：扫掉上次进程遗留的空闲 warm 容器。
 
 与运行期状态机（``SandboxManager``）分开：这里不持有任何内存状态，
-只在进程启动时对 Docker 做一次扫描，判断依据只有命名前缀 + MongoDB 缓存。
+只在进程启动时对 Docker 做一次扫描，判断依据只有命名前缀 + PostgreSQL 缓存。
 """
 from datetime import UTC, datetime
 
@@ -59,7 +59,7 @@ def _container_age_minutes(container) -> float | None:
 
 
 def cleanup_stale_user_containers(cache=None, min_age_minutes: float = 10.0) -> int:
-    """删除未登记在 MongoDB、且已超过安全年龄的用户容器。
+    """删除未登记在 PostgreSQL、且已超过安全年龄的用户容器。
 
     进程被杀时可能在 ``_persist`` 之前留下 ``erp-sandbox-<user>-*``。这里只删
     缓存中没有、且创建超过 ``min_age_minutes`` 的容器，给其他进程的持久化留出

@@ -40,7 +40,7 @@ class SandboxState:
 
     WARM = "warm"           # 预热池中的空闲容器
     CLAIMED = "claimed"     # 已分配给用户
-    CACHED = "cached"       # 已持久化到 MongoDB
+    CACHED = "cached"       # 已持久化到 PostgreSQL
     CREATING = "creating"   # 正在创建中
     DESTROYED = "destroyed"  # 已销毁
 
@@ -104,7 +104,7 @@ class SandboxEntry:
         return self.sandbox.ping()
 
     def to_dict(self) -> dict:
-        """序列化为字典（用于 MongoDB 存储）。"""
+        """序列化为字典（用于 PostgreSQL 存储）。"""
         return {
             "container_name": self.container_name,
             "container_id": self.container_id,

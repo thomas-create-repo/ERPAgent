@@ -1,7 +1,7 @@
 """按用户缓存主 Agent 图，并把所有阻塞装配挪出事件循环。
 
 LangGraph Server 在事件循环线程里调用图工厂；``create_main_agent`` 会连 Docker、
-跑 ``os.getcwd()``、起 MCP 子进程、连 pymongo，这些同步调用会被 blockbuster
+跑 ``os.getcwd()``、起 MCP 子进程、连 PostgreSQL，这些同步调用会被 blockbuster
 直接拦截（``BlockingError``）。本模块把装配整体提交到专用线程池，事件循环只做
 一次字典查找（命中）或等待 future（首次建图）。
 
@@ -167,7 +167,7 @@ def get_or_build(
             _pending[cache_key] = future
 
     try:
-        # 事件循环线程只等 future，不碰 Docker/磁盘/pymongo。
+        # 事件循环线程只等 future，不碰 Docker/磁盘/PostgreSQL。
         return future.result(timeout=timeout)
     except TimeoutError:
         agent_logger.error(

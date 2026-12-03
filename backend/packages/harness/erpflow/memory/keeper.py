@@ -5,7 +5,7 @@
 写入方互相覆盖（这正是 P0 要修的那个 Bug 的根因）。
 
 对 Store 的要求只有四个方法：``get/put/search/delete``，
-所以既能接 ``MongoDBStore``，也能在测试里接一个纯内存的假 Store。
+所以既能接 ``PostgresStore``，也能在测试里接一个纯内存的假 Store。
 """
 from __future__ import annotations
 

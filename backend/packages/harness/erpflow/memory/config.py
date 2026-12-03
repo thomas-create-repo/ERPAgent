@@ -1,7 +1,7 @@
 """三层记忆（HOT / WARM / COLD）的配置。
 
-只依赖标准库，方便在不装 langchain / pymongo 的环境里单独跑测试。
-所有参数都可用环境变量覆盖，默认值按"单机 + MongoDB"的规模给出。
+只依赖标准库，方便在不装 langchain / psycopg 的环境里单独跑测试。
+所有参数都可用环境变量覆盖，默认值按"单机 + PostgreSQL"的规模给出。
 """
 from __future__ import annotations
 
@@ -67,7 +67,6 @@ class MemoryConfig:
     memory_tools_enabled: bool = True     # 是否向 Agent 暴露 read_memory / remember
 
     # --- V2 存储 ---
-    backend: str = "postgres"             # postgres | mongo（回滚开关）
     db_url: str = ""                      # 空=MEMORY_DB_URL / ERP_DB_URL
     db_schema: str = "agent_memory"
     prefilter: int = 50                  # Postgres FTS 预筛条数
@@ -110,7 +109,6 @@ class MemoryConfig:
             max_warm_episodes=_env_int("MEMORY_MAX_WARM_EPISODES", 5),
             llm_extraction_enabled=_env_bool("MEMORY_LLM_EXTRACTION", False),
             memory_tools_enabled=_env_bool("MEMORY_TOOLS_ENABLED", True),
-            backend=(os.getenv("MEMORY_BACKEND", "postgres") or "postgres").strip().lower(),
             db_url=os.getenv("MEMORY_DB_URL", ""),
             db_schema=os.getenv("MEMORY_DB_SCHEMA", "agent_memory"),
             prefilter=_env_int("MEMORY_PREFILTER", 50),

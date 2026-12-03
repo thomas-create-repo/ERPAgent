@@ -1094,12 +1094,11 @@ _memory_store_lock = threading.Lock()
 
 
 def get_memory_store():
-    """Return the process-wide memory store.
+    """Return the process-wide PostgreSQL memory store.
 
-    ``MEMORY_BACKEND=mongo`` keeps the legacy behaviour (useful for rollback).
-    If PostgreSQL is unreachable we log loudly and fall back to Mongo so a dev
-    machine without compose still starts; production should set
-    ``MEMORY_FALLBACK_MONGO=0`` and surface "memory unavailable" instead.
+    MongoDB has been removed; PostgreSQL is the only memory backend. Failure
+    is surfaced instead of silently falling back to a different store, so a
+    broken database cannot masquerade as "no memory".
     """
     global _memory_store
     if _memory_store is not None:
@@ -1109,30 +1108,9 @@ def get_memory_store():
         if _memory_store is not None:
             return _memory_store
 
-        backend = (os.getenv("MEMORY_BACKEND", "postgres") or "postgres").strip().lower()
-        if backend == "mongo":
-            from ..store import get_store
-
-            _memory_store = get_store()
-            return _memory_store
-
-        try:
-            _memory_store = PostgresMemoryRepository.from_env()
-            log.info("Memory backend: PostgreSQL")
-            return _memory_store
-        except Exception as exc:
-            fallback = os.getenv("MEMORY_FALLBACK_MONGO", "1").strip().lower()
-            if fallback in ("0", "false", "no", "off"):
-                raise
-            log.warning(
-                "PostgreSQL memory unavailable (%s); falling back to Mongo. "
-                "Set MEMORY_FALLBACK_MONGO=0 to fail loudly instead.",
-                exc,
-            )
-            from ..store import get_store
-
-            _memory_store = get_store()
-            return _memory_store
+        _memory_store = PostgresMemoryRepository.from_env()
+        log.info("Memory backend: PostgreSQL")
+        return _memory_store
 
 
 def reset_memory_store_for_tests() -> None:

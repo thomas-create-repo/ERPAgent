@@ -260,7 +260,7 @@ async def stream_chat_response(
     yield sse_event("thinking", {"status": "start", "phase": "initializing"})
 
     try:
-        # 历史 thread 只存在网关 Mongo 里，服务端没有对应 thread 时 run 会被拒
+        # 历史 thread 只存在网关 PostgreSQL 里，服务端没有对应 thread 时 run 会被拒
         await client.threads.create(thread_id=sdk_thread_id, if_exists="do_nothing")
 
         yield sse_event("thinking", {"status": "start"})

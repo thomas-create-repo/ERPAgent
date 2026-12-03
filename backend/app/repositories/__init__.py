@@ -1,1 +1,1 @@
-"""数据访问层：MongoDB 连接、LangGraph Store、会话/消息/追踪读写。"""
+"""数据访问层：PostgreSQL 连接、会话/消息/追踪读写。"""

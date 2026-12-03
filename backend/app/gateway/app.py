@@ -22,7 +22,7 @@ from app.gateway.routers.history import router as history_router
 from app.gateway.routers.mcp import router as mcp_router
 from app.gateway.routers.memory import router as memory_router
 from app.gateway.routers.uploads import router as uploads_router
-from app.repositories.mongo import close_mongo_client
+from app.repositories.postgres import close_postgres_pool
 from erpflow.backends.artifact_store import artifact_store
 from erpflow.config import DOWNLOAD_DIR
 from erpflow.log_utils import web_logger
@@ -39,7 +39,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         web_logger.info("Shutting down ERP Agent Gateway...")
-        await close_mongo_client()
+        await close_postgres_pool()
 
 
 def create_app() -> FastAPI:

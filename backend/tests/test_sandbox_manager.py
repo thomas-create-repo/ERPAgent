@@ -39,7 +39,7 @@ class FakeCache:
 
 class UnavailableCache(FakeCache):
     def find_strict(self, user_id: str):
-        raise SandboxCacheUnavailable("mongo down")
+        raise SandboxCacheUnavailable("postgres down")
 
 
 def _manager(cache=None):

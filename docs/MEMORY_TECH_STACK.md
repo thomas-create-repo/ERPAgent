@@ -5,6 +5,9 @@
 >
 > 目标栈：**PostgreSQL 15 + SQLAlchemy/psycopg2 + jieba + LangGraph Server**。
 > 不安装 `zhparser` / `pg_jieba` / `pg_bigm` 等中文扩展。
+>
+> **2026-12 更新**：MongoDB 已从运行栈移除；下文的 `MEMORY_BACKEND=mongo`
+> 回滚路径和 old-store 迁移段落属于历史设计，当前只保留 PostgreSQL。
 
 ---
 

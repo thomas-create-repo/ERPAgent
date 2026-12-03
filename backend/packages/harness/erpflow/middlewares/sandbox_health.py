@@ -71,7 +71,7 @@ class SandboxHealthMiddleware(AgentMiddleware[AgentState[Any], None, Any]):
     async def abefore_agent(
         self, state: AgentState[Any], runtime: Runtime[None]
     ) -> dict[str, Any] | None:
-        """流式路径在工作线程执行 Docker/Mongo I/O，避免阻塞 FastAPI 事件循环。"""
+        """流式路径在工作线程执行 Docker/PostgreSQL I/O，避免阻塞 FastAPI 事件循环。"""
         await asyncio.to_thread(self._check_and_recover)
         self._acquire_lease()
         return None

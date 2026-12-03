@@ -159,7 +159,8 @@ def test_reset_settings_rebuilds(monkeypatch):
 def test_settings_covers_all_sections():
     s = settings_module.get_settings()
     assert s.llm.model and s.llm.base_url
-    assert s.mongo.uri.startswith("mongodb://")
+    assert s.agent_db.url.startswith(("postgresql://", "postgresql+"))
+    assert s.agent_db.db_schema
     assert s.mcp.transport in ("streamable-http", "sse")
     assert s.sandbox.warm_pool_size >= 0
     assert s.agent.max_model_calls > 0

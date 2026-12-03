@@ -2,7 +2,7 @@
 
 分工：
 - 进程/部署参数（host/port/cors）在 ``app.gateway.config``，只读 env
-- 业务参数（LLM/Mongo/MCP/沙箱/Agent/追踪）在本模块
+- 业务参数（LLM/状态库/MCP/沙箱/Agent/追踪）在本模块
 - 沙箱还有一层 TOML 覆盖，见 :mod:`erpflow.config.sandbox`
 
 ``get_settings()`` 返回单例；测试要改环境时用 ``reset_settings()`` 复位。
@@ -22,11 +22,18 @@ class LLMSettings(BaseModel):
     reasoning_effort: str = "high"
 
 
-class MongoSettings(BaseModel):
-    uri: str = "mongodb://localhost:27017"
-    db_name: str = "erp_agent"
+DEFAULT_AGENT_DB_URL = (
+    "postgresql+psycopg2://postgres:postgres123@127.0.0.1:5432/erp_agent"
+)
+
+
+class AgentDbSettings(BaseModel):
+    """PostgreSQL 状态库：会话、沙箱映射、LangGraph checkpoint/store 共用。"""
+
+    url: str = DEFAULT_AGENT_DB_URL
+    db_schema: str = "agent_state"
     # 远程库首次连接要走 DNS+TCP+认证，放宽避免误判不可用
-    selection_timeout_ms: int = 10000
+    connect_timeout_seconds: int = 10
 
 
 class ErpSettings(BaseModel):
@@ -91,7 +98,7 @@ class Settings(BaseModel):
     """全部业务配置的聚合视图。"""
 
     llm: LLMSettings
-    mongo: MongoSettings
+    agent_db: AgentDbSettings
     erp: ErpSettings
     mcp: McpSettings
     sandbox: SandboxSettings
@@ -110,10 +117,17 @@ def _build_settings() -> Settings:
             max_tokens=4096,
             reasoning_effort=get_env("LLM_REASONING_EFFORT", "high"),
         ),
-        mongo=MongoSettings(
-            uri=get_env("MONGODB_URI", "mongodb://localhost:27017"),
-            db_name=get_env("MONGODB_DB_NAME", "erp_agent"),
-            selection_timeout_ms=get_env_int("MONGODB_SELECTION_TIMEOUT_MS", 10000),
+        agent_db=AgentDbSettings(
+            url=(
+                get_env("AGENT_DB_URL", "")
+                or get_env("MEMORY_DB_URL", "")
+                or get_env("ERP_DB_URL", "")
+                or DEFAULT_AGENT_DB_URL
+            ),
+            db_schema=get_env("AGENT_DB_SCHEMA", "agent_state"),
+            connect_timeout_seconds=get_env_int(
+                "AGENT_DB_CONNECT_TIMEOUT_SECONDS", 10
+            ),
         ),
         erp=ErpSettings(
             base_url=get_env("ERP_BASE_URL", "http://localhost:8081"),

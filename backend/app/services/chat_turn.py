@@ -76,7 +76,7 @@ class ChatTurn:
         self._assistant_entry: dict | None = None
         self.assistant_appended = False
         self._last_persist = 0.0
-        # 落库在后台任务里做：token 热路径上 await Mongo 会把 SSE 卡住。
+        # 落库在后台任务里做：token 热路径上 await PostgreSQL 会把 SSE 卡住。
         # 同一时刻只允许一个写任务，期间的新快照只打 dirty 标记，由该任务补写。
         self._persist_task: asyncio.Task | None = None
         self._persist_dirty = False

@@ -1,4 +1,4 @@
-"""Exercise the actual SSE adapter without Docker, MongoDB or model calls.
+"""Exercise the actual SSE adapter without Docker, PostgreSQL or model calls.
 
 走 SDK 路径：FakeClient 产出真实形状的 StreamPart，中断项包成 ``{"value", "id"}``。
 """

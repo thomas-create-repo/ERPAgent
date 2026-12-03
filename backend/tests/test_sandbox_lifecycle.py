@@ -26,7 +26,6 @@ from erpflow.config import skills_store_namespace
 from erpflow.middlewares.sandbox_health import SandboxHealthMiddleware
 from erpflow.middlewares.skills_sync import SkillsSyncMiddleware
 from erpflow.middlewares.user_skills_restore import UserSkillsRestoreMiddleware
-from erpflow.store import MongoDBStore
 
 
 class FakeSandbox(BaseSandbox):
@@ -334,14 +333,6 @@ class IsolationTests(unittest.TestCase):
             self.assertIs(get_sandbox(), bob)
         finally:
             reset_sandbox(bob_token)
-
-
-class MongoNamespaceTests(unittest.TestCase):
-    def test_namespace_prefix_query_matches_array_segments(self):
-        self.assertEqual(
-            MongoDBStore._namespace_prefix_query(("persisted-skills", "alice")),
-            {"namespace.0": "persisted-skills", "namespace.1": "alice"},
-        )
 
 
 if __name__ == "__main__":

@@ -212,7 +212,7 @@ def create_main_agent(
             )
         ]
     else:
-        # Rollback path: MEMORY_BACKEND=mongo keeps the V1 middlewares.
+        # Non-journal Store (tests / alternative backends) keeps the V1 middlewares.
         from ..middlewares.memory_consolidation import MemoryConsolidationMiddleware
         from ..middlewares.memory_update import MemoryUpdateMiddleware
         from ..middlewares.warm_memory import WarmMemoryMiddleware

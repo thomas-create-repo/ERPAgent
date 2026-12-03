@@ -4,7 +4,7 @@ LangChain 工具实例在 Agent 构建时创建，不能把特定用户的 Store
 闭包进全局工具对象；ContextVar 让同一个工具在并发请求中仍能读取自己的上下文。
 
 这里有两个 Store：
-- ``store``：LangGraph 通用 Store（Mongo），给 skills / web_fetch 用
+- ``store``：LangGraph 通用 Store（PostgreSQL），给 skills / web_fetch 用
 - ``memory_store``：记忆专用 Store（Postgres），给 read_memory / remember 用
 两者分开，避免把技能写入记忆库，或把记忆写入技能库。
 """

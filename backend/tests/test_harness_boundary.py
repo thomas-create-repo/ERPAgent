@@ -6,7 +6,7 @@
     erpflow.*  →  app.*         禁止
 
 harness 是可复用的 Agent 核心（换一个 ERP 只需改 integrations/erp），
-一旦它 import app（FastAPI 路由、Mongo 仓储、mock ERP），就会和这个具体应用绑死。
+一旦它 import app（FastAPI 路由、PostgreSQL 仓储、mock ERP），就会和这个具体应用绑死。
 本测试用 AST 静态扫描强制这条规则，CI 里失败即阻断合并。
 """
 import ast

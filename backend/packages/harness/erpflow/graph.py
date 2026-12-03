@@ -6,7 +6,7 @@
 
 server 以 ``RunnableConfig`` 调用本工厂，每个请求得到一张按用户装配好的图。
 这里只做「配置解析」，装配逻辑仍在 ``agent.build.create_main_agent``，但必须
-经由 :mod:`erpflow.agent.graph_cache`：Docker / 磁盘 / pymongo / MCP 都是阻塞
+经由 :mod:`erpflow.agent.graph_cache`：Docker / 磁盘 / PostgreSQL / MCP 都是阻塞
 调用，不能直接跑在事件循环线程里（否则被 blockbuster 拦截）。
 
 注意：checkpointer 由 server 按 ``langgraph.json`` 的 ``checkpointer.path`` 注入，

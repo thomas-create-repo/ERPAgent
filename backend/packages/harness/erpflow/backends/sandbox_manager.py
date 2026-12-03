@@ -2,7 +2,7 @@
 
 五态流转：
 ┌─────────┐    认领     ┌─────────┐    持久化    ┌────────────┐
-│  预热池  │ ──────────→ │  已认领  │ ──────────→ │ MongoDB缓存 │
+│  预热池  │ ──────────→ │  已认领  │ ──────────→ │ PostgreSQL  │
 │ (WARM)  │             │ (CLAIMED)│             │  (CACHED)  │
 └─────────┘             └─────────┘             └────────────┘
      ↑                       │
@@ -15,13 +15,13 @@
 
 设计要点：
 - 预热池保持 N 个空闲容器，认领时 < 100ms
-- MongoDB 持久化 user→container 映射，服务重启不丢失
+- PostgreSQL 持久化 user→container 映射，服务重启不丢失
 - 健康检查 + 自动重建故障容器
 - 超时回收闲置沙箱（默认 30 分钟）
 
 协作模块：
 - ``sandbox_entry``：条目元数据 + 容器创建（两类容器共用同一套初始化）
-- ``sandbox_cache``：user→container 映射的 MongoDB 读写
+- ``sandbox_cache``：user→container 映射的 PostgreSQL 读写
 """
 import threading
 from datetime import datetime, timedelta
@@ -54,7 +54,7 @@ class SandboxManager:
     核心职责：
     1. 预热池管理：保持 N 个空闲容器随时可用
     2. 认领机制：用户请求时从预热池快速分配
-    3. MongoDB 缓存：持久化 user→container 映射
+    3. PostgreSQL 缓存：持久化 user→container 映射
     4. 自动新建：预热池空时按需创建
     5. 超时回收 + 故障自动重建
     """
@@ -148,7 +148,7 @@ class SandboxManager:
 
         优先级：
         1. 已有且健康 → 直接返回
-        2. MongoDB 有缓存且健康 → 恢复
+        2. PostgreSQL 有缓存且健康 → 恢复
         3. 预热池有空闲 → 认领
         4. 新建容器
         """
@@ -308,7 +308,7 @@ class SandboxManager:
         return sandbox
 
     # ============================================================
-    # MongoDB 缓存（持久化 user→container 映射）
+    # PostgreSQL 缓存（持久化 user→container 映射）
     # ============================================================
 
     def _persist(self, entry: SandboxEntry) -> bool:
@@ -325,7 +325,7 @@ class SandboxManager:
         try:
             doc = self._cache.find_strict(user_id)
         except SandboxCacheUnavailable as exc:
-            # 不能把 Mongo 故障当成“没有缓存”：那会在旧容器仍运行时
+            # 不能把 PostgreSQL 故障当成“没有缓存”：那会在旧容器仍运行时
             # 再创建一个同 user-data 的容器，产生并发写。
             raise RuntimeError(
                 f"Sandbox cache unavailable for {user_id}; refusing to create a duplicate sandbox"
@@ -342,7 +342,7 @@ class SandboxManager:
             docker_client = docker.from_env()
         except Exception as exc:
             # Docker 不可用时不阻塞主流程：调用方会退回预热池/新建路径
-            sandbox_logger.warning(f"Failed to restore from MongoDB cache: {exc}")
+            sandbox_logger.warning(f"Failed to restore from PostgreSQL cache: {exc}")
             return None
 
         try:
@@ -380,14 +380,14 @@ class SandboxManager:
             with self._lock:
                 self._entries[container_name] = entry
                 self._user_map[user_id] = container_name
-            sandbox_logger.info(f"Restored sandbox from MongoDB cache: {container_name}")
+            sandbox_logger.info(f"Restored sandbox from PostgreSQL cache: {container_name}")
             return sandbox
         except docker.errors.NotFound:
             sandbox_logger.info("Cached container not found, cleaning cache")
             self._cache.delete_if_current(user_id, container_name)
             return None
         except Exception as exc:
-            sandbox_logger.warning(f"Failed to restore from MongoDB cache: {exc}")
+            sandbox_logger.warning(f"Failed to restore from PostgreSQL cache: {exc}")
             return None
         finally:
             docker_client.close()
@@ -463,7 +463,7 @@ class SandboxManager:
         """销毁预热池里的空闲容器（服务关停时调用）。
 
         warm 容器没有任何用户数据，关停后没有恢复价值；不清理的话每次重启
-        都会遗留一个。已认领的用户容器不在这里处理，靠 MongoDB 映射恢复。
+        都会遗留一个。已认领的用户容器不在这里处理，靠 PostgreSQL 映射恢复。
         """
         removed = 0
         with self._lock:
@@ -605,7 +605,7 @@ class SandboxManager:
         """回收缓存已登记、但当前进程没有 entry 的长期空闲用户容器。
 
         进程重启后 ``cleanup_stale_user_containers`` 只清未登记容器；已登记
-        容器会一直被 Docker 保护。这里用 Mongo 的 ``last_active_at``（touch
+        容器会一直被 Docker 保护。这里用 PostgreSQL 的 ``last_active_at``（touch
         心跳会更新）判断，超过 idle_timeout 且当前进程没有 lease 才回收。
         """
         cache_list = getattr(self._cache, "list_all", None)

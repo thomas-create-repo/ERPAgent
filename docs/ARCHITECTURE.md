@@ -9,7 +9,7 @@ Frontend (Next.js :3000)
   │  SSE：thinking / token / tool_start / tool_result / phase / todo_update / interrupt / done
 LangGraph Server (:2024)        ← uv run langgraph dev（Agent 跑在这一侧）
   │  图入口：langgraph.json → erpflow.graph:make_lead_agent
-  │  checkpointer：erpflow/checkpointer.py（Mongo 优先，失败回退内存）
+  │  checkpointer：erpflow/checkpointer.py（PostgreSQL 优先，失败回退内存）
   │  工具 / 子 Agent / 16 个中间件 / ERP 集成 / 沙箱预热池都在这一侧
 Gateway (FastAPI :8000)         ← uv run python -m app.gateway.app
   │  routers/：chat.py（HTTP 语义）/ history.py（会话 CRUD）/ mcp.py（MCP 开关）
@@ -65,9 +65,9 @@ ERP 后端 (:8081)
 
 | 层 | 内容 | 介质 | 策略 |
 |---|---|---|---|
-| HOT | 当前会话消息、工具结果、todo | LangGraph 状态 + MongoDB checkpoint | 供恢复用，归档不删原消息 |
-| WARM | 有效语义记忆、近 7 天情节摘要 | MongoDBStore，动态注入 system prompt | 每次模型调用重读，摘要 ≤4000 字符 |
-| COLD | 历史情节、程序记忆 | MongoDBStore，按需检索 | BM25 + 时间衰减 + 频次 + 置信度，默认保留 90 天 |
+| HOT | 当前会话消息、工具结果、todo | LangGraph 状态 + PostgreSQL checkpoint | 供恢复用，归档不删原消息 |
+| WARM | 有效语义记忆、近 7 天情节摘要 | PostgreSQL memory 表，动态注入 system prompt | 每次模型调用重读，摘要 ≤4000 字符 |
+| COLD | 历史情节、程序记忆 | PostgreSQL memory 表，按需检索 | BM25 + 时间衰减 + 频次 + 置信度，默认保留 90 天 |
 
 命名空间：
 
@@ -91,13 +91,13 @@ ERP 后端 (:8081)
   - `/mnt/user-data/workspace` 是 tmpfs，不持久化（Q3=A）
   - `user-data_mounts=true` 时 warm pool 自动停用（认领后无法补挂载）
 - Python 依赖安装在 `/opt/pydeps`（exec tmpfs），不能用 noexec 的 workspace
-- 五态生命周期：预热池 → 认领 → MongoDB 缓存 → 新建 → 销毁
+- 五态生命周期：预热池 → 认领 → PostgreSQL 缓存 → 新建 → 销毁
 - 镜像由 `docker/Dockerfile.sandbox` 构建
 - 工具调用通过 `RuntimeBindingMiddleware` 绑定当前 run 的 user/store/sandbox，并在 `finally` 复位
 - Agent run 通过 `SandboxHealthMiddleware` 持有 lease，空闲回收不会误删运行中的容器
 - 启动期同时清理未登记的 warm 容器与超过安全年龄的孤儿用户容器
-- `sandbox_cache` 对 `user_id` 建唯一索引；健康检查会实际 exec `true`
-- `install_skill` 只写当前用户沙箱 + 用户级 Store，不再写宿主全局 skills
+- `sandbox_cache` 以 `user_id` 为主键；健康检查会实际 exec `true`
+- `install_skill` 只写当前用户沙箱 + PostgreSQL 用户级 Store，不再写宿主全局 skills
 - `web_fetch` / `install_skill` 默认拒绝私网/loopback/链路本地地址，并限制下载与解压大小
 - 下载文件名统一经 `tools/path_safety.py` 做单文件名 + containment 校验；宿主机本地回退默认关闭
 - 上传接口写入 `user-data/uploads`；`max_upload_mb` 限制单文件大小
@@ -105,7 +105,7 @@ ERP 后端 (:8081)
 - `backends/` 内按关注点分工：
   - `sandbox_manager.py` 状态机与编排（池、认领、重建、租约、健康、空闲回收）
   - `sandbox_entry.py` 条目元数据 + 容器创建 + user-data 挂载路径
-  - `sandbox_cache.py` `sandbox_cache` 集合读写（user→container 映射）
+  - `sandbox_cache.py` `agent_state.sandbox_cache` 表读写（user→container 映射）
   - `sandbox_reaper.py` 启动期孤儿 warm 容器清理（只读命名前缀 + 缓存）
 
 ## 7. API 端点

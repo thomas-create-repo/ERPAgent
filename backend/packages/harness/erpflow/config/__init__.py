@@ -4,7 +4,7 @@
 
     paths.py     路径常量（BACKEND_ROOT / SKILLS_DIR / DOWNLOAD_DIR …）+ .env 加载
     sandbox.py   sandbox_config.toml + 环境变量（TOML > env > 默认）
-    settings.py  LLM / Mongo / MCP / Agent / 追踪（env → pydantic → 单例）
+    settings.py  LLM / PostgreSQL 状态库 / MCP / Agent / 追踪（env → pydantic → 单例）
     llm.py       get_llm()
 
 对上层保持历史常量名（``from erpflow.config import SANDBOX_IMAGE`` 继续可用），
@@ -62,11 +62,11 @@ from .sandbox import (
     _to_int,
 )
 from .settings import (
+    AgentDbSettings,
     AgentSettings,
     ErpSettings,
     LLMSettings,
     McpSettings,
-    MongoSettings,
     Settings,
     TracingSettings,
     get_settings,
@@ -84,9 +84,9 @@ LLM_TEMPERATURE = _settings.llm.temperature
 LLM_MAX_TOKENS = _settings.llm.max_tokens
 LLM_REASONING_EFFORT = _settings.llm.reasoning_effort
 
-MONGODB_URI = _settings.mongo.uri
-MONGODB_DB_NAME = _settings.mongo.db_name
-MONGODB_SELECTION_TIMEOUT_MS = _settings.mongo.selection_timeout_ms
+AGENT_DB_URL = _settings.agent_db.url
+AGENT_DB_SCHEMA = _settings.agent_db.db_schema
+AGENT_DB_CONNECT_TIMEOUT_SECONDS = _settings.agent_db.connect_timeout_seconds
 
 ERP_BASE_URL = _settings.erp.base_url
 HTTP_TIMEOUT = _settings.erp.http_timeout_seconds
@@ -142,13 +142,13 @@ __all__ = [
     "SANDBOX_CONTAINER", "SANDBOX_TOML", "SANDBOX_TOML_DATA", "SandboxSettings",
     "_load_sandbox_toml", "_sandbox_get", "_to_int", "_to_bool",
     # settings
-    "Settings", "LLMSettings", "ErpSettings", "MongoSettings", "McpSettings",
+    "Settings", "LLMSettings", "ErpSettings", "AgentDbSettings", "McpSettings",
     "AgentSettings", "TracingSettings", "get_settings", "reset_settings",
     # llm
     "get_llm", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_TEMPERATURE",
     "LLM_MAX_TOKENS", "LLM_REASONING_EFFORT",
     # endpoints / integrations
-    "MONGODB_URI", "MONGODB_DB_NAME", "MONGODB_SELECTION_TIMEOUT_MS",
+    "AGENT_DB_URL", "AGENT_DB_SCHEMA", "AGENT_DB_CONNECT_TIMEOUT_SECONDS",
     "ERP_BASE_URL", "HTTP_TIMEOUT", "HTTP_MAX_CONNECTIONS", "MCP_HOST", "MCP_PORT",
     "MCP_SERVER_URL", "MCP_USE_EMBEDDED", "MCP_TRANSPORT", "MCP_PATH", "MCP_URL", "MCP_SSE_URL",
     # agent

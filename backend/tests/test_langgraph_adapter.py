@@ -1,6 +1,6 @@
 """SDK StreamPart 适配层与 ChatTurn dict 兼容的单测。
 
-不连 Docker / Mongo / 模型：流数据用 SDK 实际形状（dict 消息、带 namespace 的
+不连 Docker / PostgreSQL / 模型：流数据用 SDK 实际形状（dict 消息、带 namespace 的
 事件名、``{"value", "id"}`` 中断项）构造，只验证事件名、顺序与关键字段。
 """
 import unittest

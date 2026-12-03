@@ -124,7 +124,7 @@ def rank(query: str, candidates: Sequence, config=None, now: datetime | None = N
     cfg = config or DEFAULT_MEMORY_CONFIG
     # Use jieba tokens only when the repository stored them, so BM25 reranking
     # sees exactly the same tokens as the Postgres tsvector. FakeStore / legacy
-    # Mongo items have no search_terms, so keep the original char+bigram path.
+    # Items without search_terms keep the original char+bigram path.
     has_terms = any(
         (getattr(item, "search_terms", "") or "").strip()
         for item in candidates

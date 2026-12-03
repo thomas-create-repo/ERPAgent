@@ -80,24 +80,23 @@ def test_artifact_url_encodes_chinese_filename(monkeypatch, tmp_path):
     assert url == "/api/artifacts/alice/%E9%87%87%E8%B4%AD%E6%8A%A5%E5%91%8A.html"
 
 
-def test_sandbox_cache_index_retries_after_failure():
-    from erpflow.backends.sandbox_cache import SandboxCache
+def test_sandbox_cache_schema_setup_retries_after_failure(monkeypatch):
+    from erpflow.backends import sandbox_cache as cache_module
 
-    class Collection:
-        def __init__(self):
-            self.calls = 0
+    calls = []
 
-        def create_index(self, *args, **kwargs):
-            self.calls += 1
-            if self.calls == 1:
-                raise RuntimeError("mongo down")
+    def fake_ensure(conn, schema):
+        calls.append(schema)
+        if len(calls) == 1:
+            raise RuntimeError("postgres down")
 
-    cache = SandboxCache()
-    collection = Collection()
-    cache._ensure_unique_index(collection)
-    assert cache._index_ready is False
-    assert collection.calls == 1
+    monkeypatch.setattr(cache_module, "ensure_state_schema", fake_ensure)
+    cache = cache_module.SandboxCache()
+    with pytest.raises(RuntimeError, match="postgres down"):
+        cache._ensure_schema(object())
+    assert cache._schema_ready is False
+    assert calls == [cache._schema]
 
-    cache._ensure_unique_index(collection)
-    assert cache._index_ready is True
-    assert collection.calls == 2
+    cache._ensure_schema(object())
+    assert cache._schema_ready is True
+    assert calls == [cache._schema, cache._schema]

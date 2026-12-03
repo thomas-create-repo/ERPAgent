@@ -20,7 +20,7 @@ erpflow  →  app     禁止
 - 执行方式：`tests/test_harness_boundary.py` 用 AST 静态扫描 `packages/harness/erpflow/**.py`，
   出现 `app.` / `erp_mock.` 的 import 即失败。
 - 判定口诀：**能换一个 ERP 系统继续跑的代码放 harness；只对"这个 Web 应用"有意义的代码放 app。**
-- 因此 `erpflow` 里不允许出现：FastAPI 类型、HTTPException、Mongo 会话 CRUD、SSE 线格式。
+- 因此 `erpflow` 里不允许出现：FastAPI 类型、HTTPException、PostgreSQL 会话 CRUD、SSE 线格式。
 
 `erp_mock/` 是**外部 ERP 的模拟器**，不属于上面任何一层，刻意不与 `erpflow` 共享代码
 （否则就不是"外部系统"了）；它只用 FastAPI + SQLAlchemy 复刻 23 个业务接口。
@@ -48,17 +48,17 @@ erpflow  →  app     禁止
 | 目录/文件 | 职责 |
 |---|---|
 | `graph.py` | LangGraph Server 图工厂（`make_lead_agent(config)`） |
-| `checkpointer.py` | checkpointer 工厂：Mongo 优先，失败回退 InMemorySaver |
+| `checkpointer.py` | checkpointer 工厂：PostgreSQL 优先，失败回退 InMemorySaver |
 | `agent/` | `build.py` Agent 装配（LLM + 沙箱 + 工具 + 子 Agent + 中间件 + 提示词）；`bootstrap.py` 沙箱引导（只传 `skills/` + `erpflow/`） |
 | `skills/` | 技能加载与渐进披露（`progressive.py`）；技能数据在 `backend/skills/` |
 | `middlewares/` | 每个关注点一个中间件 |
 | `memory/` | 三层记忆（HOT=checkpoint / WARM / COLD） |
 | `middlewares/phase.py` | 阶段状态机（planning / executing / result） |
-| `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(Mongo 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) |
+| `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(PostgreSQL 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) |
 | `tools/` | 自定义工具 + 外部 MCP 客户端 |
 | `integrations/erp/` | ERP HTTP 客户端、状态字典、审批事实查询、23 个领域工具（唯一实现） |
 | `subagents/` | YAML 声明式子 Agent |
-| `store.py` | `MongoDBStore` + 进程级单例 `get_store()` |
+| `store.py` | `PostgresStore` + 进程级单例 `get_store()` |
 | `config/` | 配置单一入口：`paths.py`（路径 + .env）、`sandbox.py`（TOML > env > 默认）、`settings.py`（env → pydantic 单例）、`llm.py`（get_llm） |
 
 ### 网关（`app/`）
@@ -69,7 +69,7 @@ erpflow  →  app     禁止
 | `gateway/config.py` | 进程参数（env → pydantic → 单例） |
 | `gateway/routers/` | 一文件一 `router`，只做 HTTP 语义 |
 | `services/` | 编排：`chat_stream`(会话/锁/租约) `chat_turn`(chunk→SSE) `hitl`(中断↔卡片) `sse`(线格式) `agent_session`(Agent 生命周期) |
-| `repositories/` | 数据访问：`mongo`(连接) `conversations`(会话/消息/追踪) |
+| `repositories/` | 数据访问：`postgres`(连接池) `conversations`(会话/消息/追踪) |
 | `mcp_server/` | 独立 MCP 进程的薄启动器 |
 
 ## 4. 约定
