@@ -10,6 +10,7 @@ import {
   parseTabular,
   prettyJSON,
   toolDuration,
+  toolLabel,
   type TaskTrace,
   type TraceTool,
 } from "@/lib/task-trace";
@@ -83,8 +84,11 @@ function SelectedTool({
           className="absolute bottom-2 left-0 top-2 w-1 rounded-full bg-primary"
         />
         <div className="flex items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink">
-            {tool.name}
+          <span
+            className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink"
+            title={tool.name}
+          >
+            {toolLabel(tool.name)}
           </span>
           <KindBadge kind={tool.kind} />
           <ToolStatus status={tool.status} />
@@ -228,8 +232,11 @@ export default function DetailsTab({
                   className="flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left hover:bg-surface-subtle"
                 >
                   <KindBadge kind={tool.kind} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-2">
-                    {tool.name}
+                  <span
+                    className="min-w-0 flex-1 truncate text-[11.5px] text-ink-2"
+                    title={tool.name}
+                  >
+                    {toolLabel(tool.name)}
                   </span>
                   <span className="shrink-0 font-mono text-[10px] text-ink-3 tnum">
                     {formatMs(toolDuration(tool, now))}

@@ -10,6 +10,7 @@ import {
   classifyTool,
   formatMs,
   toolDuration,
+  toolLabel,
   toolsOfMessage,
 } from "@/lib/task-trace";
 
@@ -29,14 +30,14 @@ const ARTIFACT_TONE: Record<string, string> = {
 
 function artifactMeta(artifact: ChatArtifact): { label: string; color: string } {
   const ext = artifact.filename.split(".").pop()?.toLowerCase() ?? "";
-  if (ext === "sql") return { label: "sql", color: ARTIFACT_TONE.sql };
+  if (ext === "sql") return { label: "SQL", color: ARTIFACT_TONE.sql };
   if (artifact.kind === "image") {
-    return { label: "chart", color: ARTIFACT_TONE.chart };
+    return { label: "图表", color: ARTIFACT_TONE.chart };
   }
   if (artifact.kind === "csv" || artifact.kind === "json") {
-    return { label: "dataset", color: ARTIFACT_TONE.dataset };
+    return { label: "数据集", color: ARTIFACT_TONE.dataset };
   }
-  return { label: "report", color: ARTIFACT_TONE.report };
+  return { label: "报告", color: ARTIFACT_TONE.report };
 }
 
 /**
@@ -106,11 +107,11 @@ export default function StepBar({
           }}
         />
         <span className="font-mono tnum">
-          {tools.length} tools · {formatMs(runTotal)}
+          {tools.length} 个工具 · {formatMs(runTotal)}
         </span>
         {failed > 0 && (
           <span className="font-mono text-[10px] text-negative tnum">
-            {failed} failed
+            {failed} 失败
           </span>
         )}
         {expanded ? (
@@ -151,7 +152,7 @@ export default function StepBar({
                       : KIND_META[kind].color,
                   }}
                 />
-                <span className="truncate">{tool.name}</span>
+                <span className="truncate">{toolLabel(tool.name)}</span>
                 <span className="shrink-0 font-mono text-[10px] text-ink-3 tnum">
                   {formatMs(toolDuration(tool, now))}
                 </span>

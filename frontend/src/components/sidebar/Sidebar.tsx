@@ -36,6 +36,7 @@ function NavItem({
   count,
   active,
   icon,
+  tone = "var(--text-tertiary)",
   indicator = false,
   onClick,
 }: {
@@ -43,6 +44,7 @@ function NavItem({
   count: React.ReactNode;
   active: boolean;
   icon: React.ReactNode;
+  tone?: string;
   indicator?: boolean;
   onClick: () => void;
 }) {
@@ -57,7 +59,14 @@ function NavItem({
           : "border border-transparent text-ink-2 hover:bg-surface/70"
       }`}
     >
-      <span className={`relative ${active ? "text-ink" : "text-ink-3"}`}>
+      <span
+        className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border"
+        style={{
+          color: tone,
+          borderColor: `color-mix(in srgb, ${tone} 24%, transparent)`,
+          backgroundColor: `color-mix(in srgb, ${tone} 10%, var(--surface))`,
+        }}
+      >
         {icon}
         {indicator && (
           <span
@@ -216,7 +225,11 @@ export default function Sidebar({
                   : "text-ink-3 hover:bg-surface/70 hover:text-ink-2"
               }`}
             >
-              <Server size={18} strokeWidth={1.6} />
+              <Server
+                size={18}
+                strokeWidth={1.6}
+                style={{ color: "var(--transform)" }}
+              />
             </button>
           </div>
           <div className="mt-auto flex flex-col items-center gap-2">
@@ -271,14 +284,16 @@ export default function Sidebar({
               count={memoryTotal}
               indicator={memoryPending > 0}
               active={memoryOpen}
-              icon={<Brain size={18} strokeWidth={1.6} />}
+              icon={<Brain size={16} strokeWidth={1.7} />}
+              tone="var(--inspect)"
               onClick={openMemory}
             />
             <NavItem
               label="MCP 服务"
               count={`${mcpServers.filter((server) => server.enabled).length}/${mcpServers.length}`}
               active={mcpOpen}
-              icon={<Server size={18} strokeWidth={1.6} />}
+              icon={<Server size={16} strokeWidth={1.7} />}
+              tone="var(--transform)"
               onClick={openMcp}
             />
           </div>

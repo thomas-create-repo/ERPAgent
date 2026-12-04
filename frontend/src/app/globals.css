@@ -378,6 +378,71 @@ textarea:focus-visible {
   font-size: 0.9em;
 }
 
+/* 右栏里的文档预览：窄栏下缩小一号，表格不再强制 480px 横向滚动 */
+.artifact-markdown {
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+.artifact-markdown h1 {
+  font-size: 1.35em;
+}
+.artifact-markdown h2 {
+  font-size: 1.18em;
+}
+.artifact-markdown h3 {
+  font-size: 1.05em;
+}
+.artifact-markdown .md-table-wrap {
+  margin: 0.7em 0;
+}
+.artifact-markdown table {
+  min-width: 0;
+  font-size: 12px;
+}
+.artifact-markdown th,
+.artifact-markdown td {
+  padding: 6px 8px;
+}
+
+/* 记忆弹层里的 Markdown：比聊天正文紧凑一档，避免一条记忆撑满整屏 */
+.memory-markdown {
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.memory-markdown > :first-child {
+  margin-top: 0;
+}
+.memory-markdown > :last-child {
+  margin-bottom: 0;
+}
+.memory-markdown p {
+  margin: 0.45em 0;
+  line-height: 1.7;
+}
+.memory-markdown h1,
+.memory-markdown h2,
+.memory-markdown h3,
+.memory-markdown h4 {
+  margin: 0.9em 0 0.35em;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.memory-markdown ul,
+.memory-markdown ol {
+  margin: 0.35em 0;
+}
+.memory-markdown li {
+  margin: 0.15em 0;
+}
+.memory-markdown table {
+  min-width: 420px;
+  font-size: 11.5px;
+}
+.memory-markdown th,
+.memory-markdown td {
+  padding: 5px 8px;
+}
+
 /* ===== 任务控制台 =====
    11px 的紧凑数据表：表头浅灰、行悬停 5% 黑，和右侧窄栏的比例对齐 */
 .console-table {

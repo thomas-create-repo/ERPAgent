@@ -63,6 +63,43 @@ export interface TaskTrace {
   runningCount: number;
 }
 
+/** 工具名 → 面向用户的中文短语；未知工具保留原名，避免误导 */
+const TOOL_LABELS: Record<string, string> = {
+  supplier_page: "分页查询供应商",
+  supplier_query: "搜索供应商",
+  supplier_get: "供应商详情",
+  supplier_create: "新建供应商",
+  supplier_update_status: "更新供应商状态",
+  inventory_page: "分页查询库存",
+  inventory_warning: "库存预警",
+  inventory_get: "库存详情",
+  inventory_update: "调整库存",
+  order_page: "分页查询订单",
+  order_get: "订单详情",
+  order_create: "新建采购订单",
+  order_update_status: "更新订单状态",
+  part_page: "分页查询零部件",
+  part_query: "搜索零部件",
+  part_get: "零部件详情",
+  generate_document: "生成文档",
+  generate_chart: "生成图表",
+  generate_table_report: "生成表格",
+  download_sandbox_file: "下载文件",
+  web_fetch: "抓取网页",
+  memory_search: "检索记忆",
+  memory_add: "写入记忆",
+};
+
+export function toolLabel(name: string): string {
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  if (name.endsWith("_page")) return "分页查询";
+  if (name.endsWith("_query") || name.endsWith("_search")) return "查询数据";
+  if (name.endsWith("_get")) return "查看详情";
+  if (name.endsWith("_create")) return "新建记录";
+  if (name.endsWith("_update") || name.endsWith("_update_status")) return "更新记录";
+  return name;
+}
+
 export const KIND_META: Record<
   ToolKind,
   { label: string; color: string; title: string }
@@ -306,7 +343,7 @@ export function buildTaskTrace(
     artifacts.push({
       ...artifact,
       type: artifactTypeOf(artifact, tool?.name),
-      sourceLabel: tool ? `由 ${tool.name} 生成` : "正文引用",
+      sourceLabel: tool ? `来自 ${toolLabel(tool.name)}` : "正文引用",
       sourceTool: tool?.name,
       sourceToolId: tool?.id,
       stepId: tool?.stepId,
@@ -388,6 +425,8 @@ export interface TableData {
   columns: string[];
   rows: string[][];
   total: number;
+  /** 原文被截断，只解析出前面一段 */
+  truncated?: boolean;
 }
 
 const MAX_COLUMNS = 6;
@@ -450,7 +489,12 @@ function tableFromValue(value: unknown): TableData | null {
         if (!columns.includes(key)) columns.push(key);
       }
     }
-    const limited = columns.slice(0, MAX_COLUMNS);
+    // 字段顺序按业务含义排：名称/编码/评级/状态优先，内部 id 和时间靠后。
+    // 这样 400px 的预览也能先看到最有信息量的几列。
+    const ordered = [...columns].sort(
+      (left, right) => columnRank(left) - columnRank(right)
+    );
+    const limited = ordered.slice(0, MAX_COLUMNS);
     return {
       columns: limited,
       rows: data
@@ -467,6 +511,20 @@ function tableFromValue(value: unknown): TableData | null {
   }
 
   return null;
+}
+
+function columnRank(key: string): number {
+  const value = key.toLowerCase();
+  if (/^(id|_id)$/.test(value)) return 90;
+  if (/name|名称|供应商|零件|部件/.test(value)) return 0;
+  if (/code|编码|sku|number|单号|no$/.test(value)) return 10;
+  if (/rating|level|grade|评级|等级/.test(value)) return 20;
+  if (/status|状态/.test(value)) return 30;
+  if (/price|amount|total|金额|价格|合计/.test(value)) return 40;
+  if (/stock|qty|quantity|库存|数量/.test(value)) return 50;
+  if (/safety|安全/.test(value)) return 55;
+  if (/time|date|日期|时间/.test(value)) return 80;
+  return 60;
 }
 
 function splitDelimited(line: string, delimiter: string): string[] {
@@ -596,15 +654,107 @@ const tabularCache = new Map<string, TableData | null>();
 
 function parseTabularUncached(trimmed: string): TableData | null {
   if (/^[[{]/.test(trimmed)) {
+    let value: unknown = null;
+    let truncated = false;
     try {
-      const table = tableFromValue(JSON.parse(trimmed));
-      if (table) return table;
+      value = JSON.parse(trimmed);
     } catch {
-      // 不是 JSON，继续尝试 Markdown / CSV
+      // 后端会把工具结果截到 2k 字符，JSON 经常停在半条记录上。
+      // 回退到最后一个完整结构并补齐括号，至少把前面的记录展示出来。
+      value = repairJSONPrefix(trimmed);
+      truncated = value !== null;
+    }
+    if (value !== null) {
+      const table = tableFromValue(value);
+      if (table) {
+        if (truncated) table.truncated = true;
+        return table;
+      }
     }
   }
 
   return tableFromMarkdown(trimmed) ?? tableFromDelimited(trimmed);
+}
+
+/** 从被截断的 JSON 前缀里退到最后一个完整结构，再补齐未闭合的括号 */
+function repairJSONPrefix(text: string): unknown | null {
+  let candidate = text.trim();
+  for (let attempt = 0; attempt < 80 && candidate.length > 1; attempt++) {
+    const closed = closeJSONPrefix(candidate);
+    if (closed) {
+      try {
+        return JSON.parse(closed);
+      } catch {
+        // 继续向前退
+      }
+    }
+    const cut = lastStructuralIndex(candidate);
+    if (cut < 1) break;
+    candidate = candidate.slice(0, cut).trimEnd();
+  }
+  return null;
+}
+
+/** 最后一个不在字符串内的 `,` / `{` / `[`，用于丢掉末尾的半条记录 */
+function lastStructuralIndex(text: string): number {
+  let inString = false;
+  let escaped = false;
+  let last = -1;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "," || char === "{" || char === "[") last = index;
+  }
+  return last;
+}
+
+function closeJSONPrefix(text: string): string | null {
+  let inString = false;
+  let escaped = false;
+  const closers: string[] = [];
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") closers.push("}");
+    else if (char === "[") closers.push("]");
+    else if (char === "}" || char === "]") {
+      if (closers[closers.length - 1] !== char) return null;
+      closers.pop();
+    }
+  }
+
+  let result = text;
+  if (inString) {
+    if (result.endsWith("\\")) result = result.slice(0, -1);
+    result += '"';
+  }
+  result = result.replace(/[,\s]+$/, "");
+
+  // 截断在对象的半截 key 上时，把这段 key 丢掉
+  if (closers[closers.length - 1] === "}") {
+    result = result.replace(/,\s*"[^"]*"\s*:\s*$/, "");
+    result = result.replace(/,\s*"[^"]*"\s*$/, "");
+    result = result.replace(/{\s*"[^"]*"\s*:\s*$/, "{");
+    result = result.replace(/[:]\s*$/, "");
+  }
+
+  result = result.replace(/[,\s]+$/, "");
+  for (let index = closers.length - 1; index >= 0; index--) {
+    result += closers[index];
+  }
+  return result;
 }
 
 export function prettyJSON(text?: string): string {

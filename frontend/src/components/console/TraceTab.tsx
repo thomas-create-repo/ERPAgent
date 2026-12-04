@@ -10,6 +10,7 @@ import {
   parseTabular,
   summarizeArgs,
   toolDuration,
+  toolLabel,
   type TaskTrace,
   type TraceFilter,
   type TraceTool,
@@ -171,8 +172,17 @@ function ResultPreview({
   const table = parseTabular(tool.result);
   if (table) {
     return (
-      <div className="overflow-hidden rounded-lg border border-hairline bg-surface">
-        <MiniTable table={table} maxRows={3} maxColumns={4} />
+      <div>
+        <p className="mb-1 font-mono text-[10px] text-ink-3">
+          {table.truncated ? "结果预览" : "返回记录"}
+          <span className="mx-1 text-ink-2 tnum">
+            {Math.min(3, table.rows.length)}
+          </span>
+          条
+        </p>
+        <div className="overflow-hidden rounded-lg border border-hairline bg-surface">
+          <MiniTable table={table} maxRows={3} maxColumns={4} />
+        </div>
       </div>
     );
   }
@@ -223,8 +233,12 @@ function TraceRecord({
   return (
     <li
       className={`relative overflow-hidden rounded-xl border bg-surface transition-colors ${
-        failed ? "border-negative/40" : "border-hairline"
-      } ${selected ? "bg-surface-subtle" : ""}`}
+        failed
+          ? "border-negative/40"
+          : selected
+            ? "border-primary/25"
+            : "border-hairline"
+      }`}
     >
       {selected && (
         <span
@@ -247,10 +261,10 @@ function TraceRecord({
             style={{ backgroundColor: KIND_META[tool.kind].color }}
           />
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink"
+            className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink"
             title={tool.name}
           >
-            {tool.name}
+            {toolLabel(tool.name)}
           </span>
         </button>
         <span className="shrink-0 font-mono text-[10px] text-ink-3 tnum">

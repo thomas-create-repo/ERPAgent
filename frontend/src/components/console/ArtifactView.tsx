@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Download, X } from "lucide-react";
+import { Download, Link2, Maximize2, X } from "lucide-react";
 import Markdown from "@/components/chat/Markdown";
 import {
   parseTabular,
@@ -137,7 +137,9 @@ function ArtifactBody({
 
   if (artifact.kind === "markdown") {
     return (
-      <div className={`markdown-body ${full ? "p-5" : "p-4"}`}>
+      <div
+        className={`markdown-body ${full ? "p-5" : "artifact-markdown p-4"}`}
+      >
         <Markdown>{text}</Markdown>
       </div>
     );
@@ -229,25 +231,28 @@ export default function ArtifactView({
         <button
           type="button"
           onClick={() => void copy(`[${artifact.filename}](${artifact.href})`)}
-          className="h-7 shrink-0 rounded-[7px] px-2 text-[11px] text-ink-2 hover:bg-surface-subtle"
+          title="复制 Markdown 引用链接"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-subtle"
         >
-          {copied ? "已引用" : "Cite"}
+          <Link2 size={11} strokeWidth={1.6} />
+          {copied ? "已复制" : "复制引用"}
         </button>
         <a
           href={withDownloadFlag(artifact.href)}
           download={artifact.filename}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-2 text-[11px] text-ink-2 hover:bg-surface-subtle"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-2 text-[11px] text-ink-2 transition-colors hover:bg-surface-subtle"
         >
-          <Download size={11} strokeWidth={1.5} />
-          Download
+          <Download size={11} strokeWidth={1.6} />
+          下载
         </a>
         {canExpand && (
           <button
             type="button"
             onClick={() => onPreviewOpenChange(true)}
-            className="h-7 shrink-0 rounded-[7px] bg-primary px-2.5 text-[11px] font-medium text-white hover:bg-primary-light"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] bg-primary px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-primary-light"
           >
-            Preview whole
+            <Maximize2 size={11} strokeWidth={1.6} />
+            全屏预览
           </button>
         )}
       </div>

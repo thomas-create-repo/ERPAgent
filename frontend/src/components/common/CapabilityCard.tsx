@@ -10,6 +10,13 @@ const ICONS = {
   search: Search,
 } as const;
 
+const TONES: Record<keyof typeof ICONS, string> = {
+  chart: "var(--visualize)",
+  cart: "var(--transform)",
+  box: "var(--inspect)",
+  search: "var(--query)",
+};
+
 interface Props {
   card: CardType;
   onClick: (prompt: string) => void;
@@ -21,14 +28,22 @@ interface Props {
  */
 export default function CapabilityCard({ card, onClick }: Props) {
   const Icon = ICONS[card.icon];
+  const tone = TONES[card.icon];
 
   return (
     <button
       onClick={() => onClick(card.prompt)}
       className="group flex items-center gap-3 w-full px-4 py-3 text-left bg-surface border border-hairline rounded-card shadow-lift hover:border-accent/35 transition-[border-color] duration-150 ease-quiet"
     >
-      <span className="flex items-center justify-center w-8 h-8 shrink-0 rounded-[8px] border border-hairline bg-paper text-ink-3 group-hover:text-accent transition-colors duration-150 ease-quiet">
-        <Icon size={16} strokeWidth={1.5} />
+      <span
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border transition-colors duration-150 ease-quiet"
+        style={{
+          color: tone,
+          borderColor: `color-mix(in srgb, ${tone} 28%, transparent)`,
+          backgroundColor: `color-mix(in srgb, ${tone} 12%, var(--surface))`,
+        }}
+      >
+        <Icon size={16} strokeWidth={1.6} />
       </span>
 
       <span className="min-w-0 flex-1">

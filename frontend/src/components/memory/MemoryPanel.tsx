@@ -5,6 +5,8 @@ import {
   BookOpen,
   Brain,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   Lightbulb,
   Pencil,
@@ -30,6 +32,7 @@ import {
   clearMemory,
 } from "@/lib/api";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
+import Markdown from "@/components/chat/Markdown";
 
 const TYPE_META: Record<
   string,
@@ -68,6 +71,72 @@ function TypeTile({ type }: { type: string }) {
     >
       <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
     </span>
+  );
+}
+
+/** 记忆正文里出现 Markdown 标记时，折叠态转成纯文本摘要，展开后再渲染表格 */
+const RICH_RE = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\|)|\*\*|`[^`]+`/;
+
+function plainPreview(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*\|.*\|\s*$/gm, "")
+    .replace(/^\s*[-:|\s]{3,}$/gm, "")
+    .replace(/^\s*#{1,6}\s*/gm, "")
+    .replace(/#{1,6}\s+/g, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function MemoryContent({ content }: { content: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const rich = RICH_RE.test(content);
+  const long = content.length > 160 || /(^|\n)\s*\|/.test(content);
+
+  if (!rich) {
+    return (
+      <p className="mt-1.5 break-words text-[13px] leading-[1.7] text-ink-2 whitespace-pre-wrap">
+        {content}
+      </p>
+    );
+  }
+
+  if (!long) {
+    return (
+      <div className="markdown-body memory-markdown mt-1.5 text-ink-2">
+        <Markdown>{content}</Markdown>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-1.5">
+      {expanded ? (
+        <div className="markdown-body memory-markdown text-ink-2">
+          <Markdown>{content}</Markdown>
+        </div>
+      ) : (
+        <p className="line-clamp-3 break-words text-[13px] leading-[1.7] text-ink-2">
+          {plainPreview(content)}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded}
+        className="mt-1 inline-flex h-6 items-center gap-1 rounded-[6px] pr-1.5 text-[11px] text-ink-3 transition-colors hover:text-ink"
+      >
+        {expanded ? (
+          <ChevronUp size={11} strokeWidth={1.6} />
+        ) : (
+          <ChevronDown size={11} strokeWidth={1.6} />
+        )}
+        {expanded ? "收起" : "展开全文"}
+      </button>
+    </div>
   );
 }
 
@@ -168,7 +237,10 @@ function MemoryRow({
             <span className="shrink-0" style={{ color: meta.color }}>
               {meta.label}
             </span>
-            {item.category ? (
+            {item.category &&
+            item.category !== item.type &&
+            item.category !== "episode" &&
+            !TYPE_META[item.category] ? (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="min-w-0 truncate">{item.category}</span>
@@ -234,9 +306,7 @@ function MemoryRow({
               </div>
             </div>
           ) : (
-            <p className="mt-1.5 text-[13px] leading-[1.7] text-ink-2 whitespace-pre-wrap break-words">
-              {item.content}
-            </p>
+            <MemoryContent content={item.content} />
           )}
         </div>
       </div>
@@ -501,7 +571,7 @@ export default function MemoryPanel({
         className="relative flex max-h-[84vh] w-[min(820px,calc(100vw-2rem))] flex-col rounded-xl border border-hairline bg-surface shadow-lift outline-none"
       >
         <header className="flex h-14 shrink-0 items-center gap-2 px-4">
-          <Brain size={16} strokeWidth={1.6} className="text-ink-3" />
+          <Brain size={16} strokeWidth={1.7} style={{ color: "var(--inspect)" }} />
           <h2 className="text-[15px] font-semibold text-ink">长期记忆</h2>
           <span className="ml-0.5 inline-flex h-5 items-center rounded-full bg-surface-subtle px-2 font-mono text-[11px] text-ink-3 tnum">
             {query.trim() ? `搜索到 ${total} 条` : `${total} 条`}
@@ -632,7 +702,7 @@ export default function MemoryPanel({
 
         <footer className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-hairline px-4">
           <span className="text-[11px] text-ink-3">
-            删除是硬删除；系统冲突只会标记失效。
+            删除后无法恢复；新旧事实冲突时，旧记忆只会标记为失效。
           </span>
           <button
             type="button"

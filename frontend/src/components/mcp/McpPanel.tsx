@@ -32,16 +32,47 @@ function ServerSwitch({
       className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed"
       title={server.locked ? "内置服务，不可禁用" : ""}
     >
-      <span className="flex min-w-0 flex-col items-start">
+      <span className="flex min-w-0 flex-1 items-center gap-2.5">
         <span
-          className={`truncate text-[13px] ${
-            server.enabled ? "text-ink" : "text-ink-3"
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border ${
+            server.enabled ? "" : "border-hairline text-ink-3"
           }`}
+          style={
+            server.enabled
+              ? {
+                  color: "var(--transform)",
+                  borderColor:
+                    "color-mix(in srgb, var(--transform) 24%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--transform) 10%, var(--surface))",
+                }
+              : undefined
+          }
         >
-          {server.name}
+          <Server size={14} strokeWidth={1.7} />
         </span>
-        <span className="font-mono text-[11px] text-ink-3 tnum">
-          {server.tool_count} 个工具
+        <span className="flex min-w-0 flex-col items-start">
+          <span
+            className={`truncate text-[13px] ${
+              server.enabled ? "text-ink" : "text-ink-3"
+            }`}
+          >
+            {server.name}
+          </span>
+          <span
+            className="text-[11px] text-ink-3 tnum"
+            title={
+              server.tool_count === 0 && server.enabled
+                ? "工具会在首次调用时按需加载"
+                : undefined
+            }
+          >
+            {server.tool_count > 0
+              ? `${server.tool_count} 个工具`
+              : server.enabled
+                ? "工具按需加载"
+                : "已停用"}
+          </span>
         </span>
       </span>
       <span
@@ -99,7 +130,7 @@ export default function McpPanel({
         className="relative flex max-h-[70vh] w-[min(440px,calc(100vw-2rem))] flex-col rounded-xl border border-hairline bg-surface shadow-lift"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-4">
-          <Server size={14} strokeWidth={1.5} className="text-ink-3" />
+          <Server size={15} strokeWidth={1.7} style={{ color: "var(--transform)" }} />
           <span className="text-[14px] font-semibold text-ink">MCP 服务</span>
           <span className="font-mono text-[11px] text-ink-3 tnum">
             {enabledCount}/{servers.length}

@@ -89,20 +89,67 @@ const TYPE_TONE: Record<ArtifactType, string> = {
   report: "var(--transform)",
 };
 
+const TYPE_LABEL: Record<ArtifactType, string> = {
+  dataset: "数据集",
+  sql: "SQL",
+  chart: "图表",
+  report: "报告",
+};
+
 export function ArtifactTypeBadge({ type }: { type: ArtifactType }) {
   const color = TYPE_TONE[type];
   return (
     <span
-      className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 font-mono text-[10px]"
+      className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[10px]"
       style={{
         color,
         borderColor: `color-mix(in srgb, ${color} 30%, transparent)`,
         backgroundColor: `color-mix(in srgb, ${color} 10%, transparent)`,
       }}
     >
-      {type}
+      {TYPE_LABEL[type]}
     </span>
   );
+}
+
+const COLUMN_LABELS: Record<string, string> = {
+  id: "ID",
+  name: "名称",
+  supplierName: "供应商",
+  supplierCode: "编码",
+  partName: "名称",
+  part_name: "名称",
+  partCode: "编码",
+  code: "编码",
+  creditRating: "信用评级",
+  rating: "评级",
+  level: "等级",
+  status: "状态",
+  contactPerson: "联系人",
+  phone: "电话",
+  email: "邮箱",
+  address: "地址",
+  price: "价格",
+  stock: "库存",
+  safety: "安全库存",
+  safety_stock: "安全库存",
+  total: "合计",
+  totalAmount: "金额",
+  qty: "数量",
+  quantity: "数量",
+  lead_time: "交期",
+  orderNo: "单号",
+  createTime: "创建时间",
+  createdAt: "创建时间",
+  updateTime: "更新时间",
+  updatedAt: "更新时间",
+  current: "页码",
+  pages: "页数",
+  size: "每页",
+};
+
+function columnLabel(key: string): string {
+  return COLUMN_LABELS[key] ?? COLUMN_LABELS[key.toLowerCase()] ?? key;
 }
 
 export function MiniTable({
@@ -131,7 +178,7 @@ export function MiniTable({
           <tr>
             {columns.map((column, index) => (
               <th key={`${column}-${index}`} title={column}>
-                {column}
+                {columnLabel(column)}
               </th>
             ))}
             {truncated && <th className="w-6 text-center text-ink-3">…</th>}
@@ -152,11 +199,17 @@ export function MiniTable({
           ))}
         </tbody>
       </table>
-      {(table.total > rows.length || truncated) && (
+      {table.truncated ? (
         <p className="border-t border-hairline px-2 py-1 text-[10px] text-ink-3">
-          共 {table.total} 行
-          {truncated ? ` · ${table.columns.length} 列` : ""}
+          已截断 · 展示前 {rows.length} 行
         </p>
+      ) : (
+        (table.total > rows.length || truncated) && (
+          <p className="border-t border-hairline px-2 py-1 text-[10px] text-ink-3">
+            共 {table.total} 行
+            {truncated ? ` · ${table.columns.length} 列` : ""}
+          </p>
+        )
       )}
     </div>
   );

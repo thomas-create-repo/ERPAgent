@@ -8,6 +8,7 @@ import {
   formatMs,
   formatRunDuration,
   toolDuration,
+  toolLabel,
   type TaskTrace,
   type ToolKind,
 } from "@/lib/task-trace";
@@ -98,7 +99,7 @@ export default function OverviewTab({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <SectionCard title="Summary">
+      <SectionCard title="摘要">
         <p className="text-[11px] font-medium text-ink-3">当前任务</p>
         <p className="mt-1 whitespace-pre-wrap text-[14px] leading-6 text-ink">
           {trace.question || "还没有提问"}
@@ -154,7 +155,7 @@ export default function OverviewTab({
       </SectionCard>
 
       <SectionCard
-        title="Progress"
+        title="进度"
         badge={
           <span className="font-mono text-[11px] text-ink-3 tnum">
             {stepsDone}/{trace.steps.length} 阶段
@@ -273,7 +274,7 @@ export default function OverviewTab({
         >
           <h3 className="text-[14px] font-semibold text-ink">工具分布</h3>
           <span className="ml-auto font-mono text-[11px] text-ink-3 tnum">
-            {distribution.length} 类 · {trace.tools.length} tools
+            {distribution.length} 类 · {trace.tools.length} 个工具
           </span>
           {distributionOpen ? (
             <ChevronDown size={13} strokeWidth={1.5} className="text-ink-3" />

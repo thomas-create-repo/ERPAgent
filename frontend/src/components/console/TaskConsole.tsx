@@ -45,10 +45,10 @@ interface Props {
 }
 
 const TAB_LABEL: Record<ConsoleTab, string> = {
-  overview: "Overview",
-  trace: "Trace",
-  outputs: "Outputs",
-  details: "Details",
+  overview: "概览",
+  trace: "追踪",
+  outputs: "产物",
+  details: "详情",
 };
 
 function StatusPill({
@@ -75,12 +75,12 @@ function StatusPill({
         : "done";
   const label =
     state === "running"
-      ? "Running"
+      ? "运行中"
       : state === "waiting"
-        ? "Waiting"
+        ? "等待中"
         : state === "idle"
-          ? "Idle"
-          : "Completed";
+          ? "空闲"
+          : "已完成";
   const color =
     state === "waiting"
       ? "var(--warning)"
@@ -113,7 +113,7 @@ function StatusPill({
           className="rounded-[4px] font-mono text-[10px] text-negative tnum transition-colors hover:bg-negative-soft"
           title="只看失败记录"
         >
-          {failedCount} failed
+          {failedCount} 失败
         </button>
       )}
     </span>
@@ -279,7 +279,7 @@ export default function TaskConsole({
               onClick={onBackToConsole}
               className={`h-7 shrink-0 rounded-[7px] px-2.5 text-[11px] font-semibold transition-colors ${
                 activeArtifact
-                  ? "text-ink-2 hover:bg-surface-subtle"
+                  ? "text-ink hover:bg-surface-subtle"
                   : "bg-primary text-white"
               }`}
             >
@@ -298,7 +298,7 @@ export default function TaskConsole({
                     type="button"
                     onClick={() => onSelectArtifactTab(artifact.href)}
                     className={`h-7 max-w-[150px] truncate px-2 font-mono text-[11px] ${
-                      active ? "text-white" : "text-ink-2"
+                      active ? "text-white" : "text-ink"
                     }`}
                     title={artifact.filename}
                   >
