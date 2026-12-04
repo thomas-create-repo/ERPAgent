@@ -71,7 +71,7 @@ function MessageBubble({
 
   const sourceLabel =
     message.source === "analyst"
-      ? "采购分析专家"
+      ? "数据分析专家"
       : message.source === "order"
         ? "采购订单专家"
         : null;

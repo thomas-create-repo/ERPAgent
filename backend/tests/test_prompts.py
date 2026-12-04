@@ -37,18 +37,21 @@ def test_system_prompts_keep_format_placeholders():
 def test_subagent_prompts_live_in_tree():
     configs = load_subagent_configs()
     names = {config["name"] for config in configs}
-    assert {"procurement-analyst", "procurement-order"} <= names
+    assert {"sql-analyst", "procurement-order"} <= names
+    assert "procurement-analyst" not in names
     for config in configs:
         assert config["system_prompt"]
 
-    analyst = next(c for c in configs if c["name"] == "procurement-analyst")
-    contract = build_output_contract_prompt(analyst)
+    order = next(c for c in configs if c["name"] == "procurement-order")
+    contract = build_output_contract_prompt(order)
     assert contract.startswith("\n\n## 输出契约")
-    assert "summary" in contract
+    assert "operation_type" in contract
+
+    sql = next(c for c in configs if c["name"] == "sql-analyst")
+    assert sql.get("model") == "non_thinking"
 
     delegation = get_delegation_context_prompt(configs)
     assert delegation.startswith("\n## 子Agent委派上下文协议")
-    assert "user_id" in delegation
     assert "task_objective" in delegation
 
 

@@ -15,6 +15,7 @@ from langchain.agents.middleware import (
 )
 
 from ..config import (
+    DATA_AGENT_ENABLED,
     INTERRUPT_ON_TOOLS,
     MAX_MODEL_CALLS,
     MAX_TOOL_CALLS,
@@ -33,6 +34,41 @@ from .bootstrap import bootstrap_sandbox
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
     from langgraph.store.base import BaseStore
+
+
+# 主 Agent 只保留编排/展示/记忆/技能工具。
+# ERP 查询与 SQL 都下沉到子 Agent，避免主上下文携带 30+ 个工具 schema。
+_MAIN_TOOL_ALLOWLIST = frozenset(
+    {
+        "generate_chart",
+        "generate_document",
+        "generate_table_report",
+        "download_sandbox_file",
+        "list_sandbox_files",
+        "web_fetch",
+        "install_skill",
+        "list_user_skills",
+        "read_memory",
+        "remember",
+        "manage_memory",
+    }
+)
+_SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
+
+
+def _select_main_tools(tools):
+    """主 Agent 工具白名单；技能读取工具按前缀动态放行。"""
+    selected = []
+    for tool in tools:
+        name = str(getattr(tool, "name", ""))
+        if (
+            name in _MAIN_TOOL_ALLOWLIST
+            or name.startswith(_SKILL_TOOL_PREFIXES)
+            or "bing" in name.lower()
+        ):
+            selected.append(tool)
+    return selected
+
 
 def create_main_agent(
     user_context: ProcurementContext | None = None,
@@ -159,6 +195,35 @@ def create_main_agent(
         custom_tools.extend([read_memory, remember, manage_memory])
     all_tools = mcp_tools + custom_tools
 
+    # ===== 3.5 DataAgent 只读工具（只给 sql-analyst） =====
+    data_tools = []
+    data_catalog = None
+    data_retriever = None
+    SqlContextMiddleware = None
+    if DATA_AGENT_ENABLED:
+        try:
+            from ..data import (
+                get_data_retriever,
+                get_data_source,
+                get_semantic_catalog,
+            )
+            from ..data.middleware import SqlContextMiddleware as _SqlContextMiddleware
+            from ..tools.data_tools import build_data_tools
+
+            data_catalog = get_semantic_catalog()
+            data_retriever = get_data_retriever()
+            data_tools = build_data_tools(
+                get_data_source(), data_catalog, retriever=data_retriever
+            )
+            SqlContextMiddleware = _SqlContextMiddleware
+            agent_logger.info(
+                f"DataAgent tools loaded: {[t.name for t in data_tools]}"
+            )
+        except Exception as exc:
+            agent_logger.warning(f"DataAgent disabled ({exc})")
+            data_tools = []
+            data_catalog = None
+
     # Prompt disclosure is independent from physical sandbox file synchronization.
     from ..skills import (
         SLOT,
@@ -179,8 +244,27 @@ def create_main_agent(
     # ===== 4. 加载子Agent配置 =====
     from ..subagents.loader import get_delegation_context_prompt, load_subagent_configs, resolve_subagent_tools
     subagent_configs = load_subagent_configs()
-    subagents = resolve_subagent_tools(subagent_configs, all_tools)
-    attach_to_subagents(subagents, skill_catalog, skill_read_tools)
+    if data_catalog is None:
+        # 数据源不可用时不要留下一个没有工具的空 sql-analyst。
+        subagent_configs = [
+            config for config in subagent_configs if config["name"] != "sql-analyst"
+        ]
+    subagent_tools = all_tools + data_tools
+    subagents = resolve_subagent_tools(subagent_configs, subagent_tools)
+
+    # sql-analyst 保持单一职责：不挂 skill 目录，只注入语义层上下文；
+    # 其他子 Agent 继续使用渐进式 Skills。
+    skill_subagents = []
+    for spec in subagents:
+        if spec["name"] == "sql-analyst":
+            spec["model"] = get_llm(thinking=False, max_tokens=1024)
+            if data_catalog is not None and SqlContextMiddleware is not None:
+                spec.setdefault("middleware", []).append(
+                    SqlContextMiddleware(data_catalog, data_retriever)
+                )
+        else:
+            skill_subagents.append(spec)
+    attach_to_subagents(skill_subagents, skill_catalog, skill_read_tools)
     # 生成委派上下文协议（注入主 Agent 提示词）
     delegation_prompt = get_delegation_context_prompt(subagent_configs)
 
@@ -315,9 +399,10 @@ def create_main_agent(
     # ===== 7. 创建 Agent =====
     # 自定义渐进披露支持中文路径；不再把全部 SKILL.md 放入系统提示。
     # skills=None 防止框架与本项目双重加载；文件仍由原同步/恢复中间件准备。
+    main_tools = _select_main_tools(all_tools)
     agent = create_deep_agent(
         model=llm,
-        tools=all_tools,
+        tools=main_tools,
         system_prompt=system_prompt,
         middleware=middlewares,
         subagents=subagents if subagents else None,
@@ -331,7 +416,8 @@ def create_main_agent(
     )
 
     agent_logger.info(
-        f"Main agent created: {len(all_tools)} tools, "
-        f"{len(subagents)} subagents, {len(middlewares)} middlewares"
+        f"Main agent created: {len(main_tools)} tools "
+        f"(from {len(all_tools)}), {len(subagents)} subagents, "
+        f"{len(middlewares)} middlewares"
     )
     return agent

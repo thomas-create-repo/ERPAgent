@@ -55,9 +55,10 @@ erpflow  →  app     禁止
 | `memory/` | 三层记忆（HOT=checkpoint / WARM / COLD） |
 | `middlewares/phase.py` | 阶段状态机（planning / executing / result） |
 | `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(PostgreSQL 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) |
-| `tools/` | 自定义工具 + 外部 MCP 客户端 |
+| `tools/` | 自定义工具 + 外部 MCP 客户端 + DataAgent 只读查询工具 |
+| `data/` | DataAgent：`SqlSource` 适配器、语义层、sqlglot 只读校验、Qdrant 检索（可选） |
 | `integrations/erp/` | ERP HTTP 客户端、状态字典、审批事实查询、23 个领域工具（唯一实现） |
-| `subagents/` | YAML 声明式子 Agent |
+| `subagents/` | YAML 声明式子 Agent（`sql-analyst` / `procurement-order`） |
 | `store.py` | `PostgresStore` + 进程级单例 `get_store()` |
 | `config/` | 配置单一入口：`paths.py`（路径 + .env）、`sandbox.py`（TOML > env > 默认）、`settings.py`（env → pydantic 单例）、`llm.py`（get_llm） |
 

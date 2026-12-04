@@ -47,3 +47,6 @@ backend/.sandbox/
 Thumbs.db
 learn-note/
 backend/config/mcp.json
+
+# 向量模型
+embedding/

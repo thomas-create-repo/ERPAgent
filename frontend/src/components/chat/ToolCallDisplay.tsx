@@ -34,8 +34,19 @@ function formatDuration(ms: number): string {
   return `${seconds.toFixed(1)}s`;
 }
 
+function extractSql(name: string, args: string): string | null {
+  if (!name.includes("run_readonly_sql")) return null;
+  try {
+    const parsed = JSON.parse(args) as { sql?: unknown };
+    return typeof parsed?.sql === "string" ? parsed.sql : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ToolCallDisplay({ toolCall }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const sql = extractSql(toolCall.name, toolCall.args);
   // 摘要优先：summary 是后端给的单行结论，比结果首行更贴近"发生了什么"
   const preview = !expanded
     ? toolCall.summary || (toolCall.result ? firstLine(toolCall.result) : "")
@@ -79,6 +90,14 @@ export default function ToolCallDisplay({ toolCall }: Props) {
 
       {expanded && (
         <div className="mt-1 px-2 py-2 flex flex-col gap-2 border-t border-hairline">
+          {sql && (
+            <div>
+              <span className="font-mono text-[11px] text-ink-3">SQL</span>
+              <pre className="mt-1 p-2 rounded-[6px] bg-paper border border-hairline font-mono text-[11px] leading-[1.6] text-ink-2 overflow-x-auto overflow-y-auto max-h-56 whitespace-pre-wrap break-words">
+                {sql}
+              </pre>
+            </div>
+          )}
           {toolCall.args && (
             <div>
               <span className="font-mono text-[11px] text-ink-3">参数</span>

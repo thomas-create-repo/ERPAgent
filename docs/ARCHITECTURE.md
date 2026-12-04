@@ -50,16 +50,24 @@ ERP 后端 (:8081)
 `memory_journal`（PostgreSQL `FOR UPDATE SKIP LOCKED`），每 N 轮或空闲时
 调用 `memory/consolidation.py`，再由 `MemoryKeeper` 双时态落库。
 
-## 4. 工具
+## 4. 工具与 DataAgent
 
-- **23 个 ERP 工具**（MCP，默认进程内）：供应商 5、零部件 5、订单 7、库存 6
-- **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务，格式见 README
-- **自定义工具**：chart_generator（26 种图表）、web_search（DeepSeek Responses API）、web_fetch、install_skill、list_user_skills、request_order_info、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report
-- **记忆工具**：read_memory、remember、manage_memory（`MEMORY_TOOLS_ENABLED=false` 时不注册）
+- **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，按需）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、记忆工具、技能读取、bing_search
+- **23 个 ERP 工具**（MCP，默认进程内）：只给子 Agent，不注册到主 Agent
+  - `procurement-order`：订单创建/修改/状态 + 零件/供应商查询
+  - `sql-analyst`：只读数据工具
+- **DataAgent**：
+  - `data/source.py`：`SqlSource` 协议 + SQLAlchemy 实现（当前 PostgreSQL，可换 MySQL）
+  - `data/semantic/erp.yaml`：表、字段、join、指标口径、状态枚举、few-shot 示例
+  - `tools/data_tools.py`：`list_tables / describe_table / run_readonly_sql / search_schema / search_sql_examples`
+  - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制
+  - Qdrant（可选）：只做 schema/示例检索，不参与 SQL 执行
+  - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；
+    本地 PyTorch 模型（如 `backend/embedding/bge-large`）用 `sentence_transformers`
+- **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务
 - **记忆管理 API**：`/api/memory`（列表 / 搜索 / 修正 / 删除 / 审核 / 清空）
-- **技能读取**：list_skills / read_skill / read_skill_resource（渐进披露）
 
-启动日志会打印实际数量，含外部 MCP 时典型值为 `45 MCP + 11 custom + 3 skill readers = 59`。
+启动日志会打印主 Agent 与子 Agent 各自的实际工具数量。
 
 ## 5. 三层记忆
 

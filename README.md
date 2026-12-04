@@ -17,6 +17,7 @@
 ## 能做什么
 
 - **库存预警**：按安全库存算缺口，可直接生成补货建议
+- **DataAgent（NL2SQL）**：自然语言转只读 SQL，返回 SQL + 结果表；图表仅在用户明确要求时生成
 - **零部件 / 供应商查询**：价格、型号、关联供应商、信用评级
 - **订单全流程**：创建、修改、状态推进（只能逐级前进），写入前必须人工确认
 - **图表与文档**：26 种图表、Markdown / HTML / CSV / JSON 导出并可下载
@@ -27,7 +28,7 @@
 
 | 依赖 | 版本 | 用途 |
 |---|---|---|
-| Docker | 24+ | PostgreSQL、代码沙箱 |
+| Docker | 24+ | PostgreSQL、Qdrant、代码沙箱 |
 | Python | 3.13+ | 后端与 Mock ERP |
 | [uv](https://docs.astral.sh/uv/) | 最新 | 装 Python 依赖 |
 | Node.js | 18+ | 前端 |
@@ -39,7 +40,7 @@
 
 ```bash
 cp .env.example .env          # 先填 DEEPSEEK_API_KEY
-docker compose up -d postgres
+docker compose up -d postgres qdrant
 ```
 
 `.env` 里确认 PostgreSQL 连接（`.env.example` 默认值即可）：
@@ -53,20 +54,39 @@ AGENT_DB_SCHEMA=agent_state
 会话、沙箱映射、LangGraph checkpoint 与 Store 都在 PostgreSQL 的
 `agent_state` schema 中；记忆在 `agent_memory` schema 中。
 
+DataAgent 的 schema / SQL 示例检索使用 Qdrant；首次启动后灌一次语义层：
+
+```bash
+cd backend
+uv run python scripts/ingest_data_agent.py --recreate
+```
+
+不启动 Qdrant 也能用：`QDRANT_URL` 留空时自动退化为本地语义层关键词检索。
+
+如果使用本地 PyTorch embedding 模型（例如 `backend/embedding/bge-large`）：
+
+```bash
+cd backend
+uv sync --extra local-embeddings
+```
+
+`.env`：
+
+```dotenv
+QDRANT_EMBEDDING_BACKEND=sentence_transformers
+QDRANT_EMBEDDING_MODEL=./embedding/bge-large
+```
+
+`QDRANT_EMBEDDING_BACKEND=auto` 时，模型路径存在就用 sentence-transformers，
+否则按 fastembed 模型名加载。更换 embedding 模型后需要重新执行
+`ingest_data_agent.py --recreate`，否则向量维度不一致。
+
 ### 2. 构建沙箱镜像
 
 代码沙箱由后端通过 Docker API 按需创建，镜像要提前构建好：
 
 ```bash
 docker build -f docker/Dockerfile.sandbox -t erp-agent-sandbox:latest docker/
-```
-
-也可以用 compose 构建（`sandbox` 服务声明了 `pull_policy: build`，不会去 registry 拉取）：
-
-```bash
-docker compose build sandbox
-# 或者直接 up：本地没有镜像时会自动构建
-docker compose up -d
 ```
 
 > 只构建镜像，不需要常驻容器；每次对话后端自己起临时沙箱。

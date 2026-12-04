@@ -36,6 +36,25 @@ class AgentDbSettings(BaseModel):
     connect_timeout_seconds: int = 10
 
 
+class DataSettings(BaseModel):
+    """DataAgent 的只读业务数据源。
+
+    默认复用 ERP_DB_URL（当前 Mock ERP 与业务表都在同一个 PostgreSQL 库），
+    但执行层通过 SqlSource 适配器访问，不把 Postgres 写进 Agent 代码。
+    """
+
+    enabled: bool = True
+    url: str = DEFAULT_AGENT_DB_URL
+    db_schema: str = "public"
+    dialect: str = ""
+    max_rows: int = 50
+    timeout_seconds: int = 5
+    qdrant_url: str = ""
+    qdrant_collection_prefix: str = "erp_agent"
+    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    embedding_backend: str = "auto"
+
+
 class ErpSettings(BaseModel):
     """外部 ERP（真实系统或 Mock）的接入参数。"""
 
@@ -99,6 +118,7 @@ class Settings(BaseModel):
 
     llm: LLMSettings
     agent_db: AgentDbSettings
+    data: DataSettings
     erp: ErpSettings
     mcp: McpSettings
     sandbox: SandboxSettings
@@ -128,6 +148,27 @@ def _build_settings() -> Settings:
             connect_timeout_seconds=get_env_int(
                 "AGENT_DB_CONNECT_TIMEOUT_SECONDS", 10
             ),
+        ),
+        data=DataSettings(
+            enabled=get_env_bool("DATA_AGENT_ENABLED", True),
+            url=(
+                get_env("DATA_DB_URL", "")
+                or get_env("ERP_DB_URL", "")
+                or get_env("AGENT_DB_URL", "")
+                or DEFAULT_AGENT_DB_URL
+            ),
+            db_schema=get_env("DATA_DB_SCHEMA", "public"),
+            dialect=get_env("DATA_DB_DIALECT", ""),
+            max_rows=get_env_int("DATA_SQL_MAX_ROWS", 50),
+            timeout_seconds=get_env_int("DATA_SQL_TIMEOUT_SECONDS", 5),
+            qdrant_url=get_env("QDRANT_URL", ""),
+            qdrant_collection_prefix=get_env(
+                "QDRANT_COLLECTION_PREFIX", "erp_agent"
+            ),
+            embedding_model=get_env(
+                "QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-zh-v1.5"
+            ),
+            embedding_backend=get_env("QDRANT_EMBEDDING_BACKEND", "auto"),
         ),
         erp=ErpSettings(
             base_url=get_env("ERP_BASE_URL", "http://localhost:8081"),

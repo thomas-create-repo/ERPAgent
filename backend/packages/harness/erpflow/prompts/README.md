@@ -18,7 +18,7 @@ prompts/
 ├── middleware/
 │   └── order_intake.toml      # order-intent classifier
 └── subagents/
-    ├── procurement-analyst.toml
+    ├── sql-analyst.toml       # NL2SQL 子 Agent（只查询，不画图）
     ├── procurement-order.toml
     ├── output_contract.toml   # output-contract fragments
     └── delegation.toml        # delegation-context fragments

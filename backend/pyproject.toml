@@ -17,7 +17,14 @@ dependencies = [
     # Mock ERP（外部系统模拟器，与网关同进程组启动，不打包）
     "psycopg2-binary>=2.9",
     "sqlalchemy>=2.0",
+    "sqlglot>=25",
+    "qdrant-client[fastembed]>=1.12",
 ]
+
+[project.optional-dependencies]
+# 本地 PyTorch 模型（例如 backend/embedding/bge-large）需要：
+#   uv sync --extra local-embeddings
+local-embeddings = ["sentence-transformers>=3", "torch>=2.9,<2.10"]
 
 [dependency-groups]
 dev = [
@@ -30,6 +37,13 @@ members = ["packages/harness"]
 
 [tool.uv.sources]
 erpflow-harness = { workspace = true }
+# 本地 embedding 只需要 CPU 版 torch，避免拉取 CUDA 运行时。
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,125 @@
+"""把语义层上下文预加载到 sql-analyst 的系统提示词。
+
+如果在子 Agent 里先让 LLM 调 ``list_tables`` / ``describe_table``，每条查询
+会多出 2-3 次模型往返。这里在第一次模型调用前，根据用户问题检索相关
+表/字段/指标/示例，直接注入 system prompt；工具仍然保留给复杂查询兜底。
+"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelCallResult,
+    ModelRequest,
+    ModelResponse,
+)
+from langchain_core.messages import BaseMessage, SystemMessage
+
+from .semantic import SemanticCatalog
+
+_MARKER = "<!-- SQL_CONTEXT -->"
+
+
+def _last_human_text(messages: list[BaseMessage] | None) -> str:
+    for message in reversed(messages or []):
+        if str(getattr(message, "type", "") or "") != "human":
+            continue
+        content = getattr(message, "content", "")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for block in content:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+            return " ".join(parts)
+    return ""
+
+
+def _append_system_text(message: SystemMessage | None, text: str) -> SystemMessage:
+    if message is None:
+        return SystemMessage(content=text)
+
+    content = message.content
+    if isinstance(content, str):
+        return SystemMessage(content=f"{content}\n\n{text}")
+    if isinstance(content, list):
+        return SystemMessage(
+            content=[*content, {"type": "text", "text": f"\n\n{text}"}]
+        )
+    return SystemMessage(content=f"{content}\n\n{text}")
+
+
+class SqlContextMiddleware(AgentMiddleware):
+    """按问题注入语义层；同一 system prompt 只注入一次。"""
+
+    def __init__(
+        self, catalog: SemanticCatalog, retriever=None, max_chars: int = 6000
+    ) -> None:
+        self._catalog = catalog
+        self._retriever = retriever
+        self._max_chars = max_chars
+
+    @property
+    def name(self) -> str:
+        return "SqlContextMiddleware"
+
+    def _inject(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
+        message = request.system_message
+        existing = ""
+        if message is not None:
+            content = message.content
+            if isinstance(content, str):
+                existing = content
+            elif isinstance(content, list):
+                existing = " ".join(
+                    str(block.get("text", ""))
+                    for block in content
+                    if isinstance(block, dict)
+                )
+        if _MARKER in existing:
+            return request
+
+        query = _last_human_text(request.messages)
+        cards = None
+        examples = None
+        if self._retriever is not None:
+            try:
+                cards = self._retriever.search_schema(query, top_k=8) or None
+                examples = self._retriever.search_examples(query, top_k=2) or None
+            except Exception:
+                # Qdrant 是可选增强；失败时回退到本地语义层。
+                cards = None
+                examples = None
+        context = self._catalog.render(
+            query, max_chars=self._max_chars, cards=cards, examples=examples
+        )
+        if not context:
+            return request
+        return request.override(
+            system_message=_append_system_text(message, context)
+        )
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelCallResult[Any]:
+        return handler(self._inject(request))
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelCallResult[Any]:
+        # fastembed / sentence-transformers 首次加载模型是阻塞操作，不能占事件循环。
+        refreshed = await asyncio.to_thread(self._inject, request)
+        return await handler(refreshed)
+
+
+__all__ = ["SqlContextMiddleware"]

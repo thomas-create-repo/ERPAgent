@@ -310,7 +310,7 @@ backend/packages/harness/erpflow/prompts/
 ├── middleware/
 │   └── order_intake.toml      # 订单意图分类
 └── subagents/
-    ├── procurement-analyst.toml
+    ├── sql-analyst.toml
     ├── procurement-order.toml
     ├── output_contract.toml
     └── delegation.toml

@@ -1,0 +1,214 @@
+version: 1
+dialect: postgres
+database: erp_agent
+schema: public
+
+# 语义层是 DataAgent 的“业务字典”：
+# - 表/字段描述帮助模型选对列
+# - joins 帮它写对关联
+# - metrics 固定金额、库存预警等口径
+# - enums 避免把状态码直接展示给用户
+# - examples 是 few-shot，Qdrant 可用同一份数据建索引
+
+tables:
+  suppliers:
+    description: 供应商主数据
+    columns:
+      id: {type: integer, description: 供应商主键}
+      supplier_code: {type: text, description: 供应商编码，例如 SUP-001}
+      name: {type: text, description: 供应商名称}
+      contact_person: {type: text, description: 联系人}
+      phone: {type: text, description: 联系电话}
+      credit_rating: {type: text, description: 信用评级 A/B/C/D}
+      status: {type: integer, description: 合作状态：1=合作中，0=已停止}
+
+  parts:
+    description: 摩托车零部件主数据
+    columns:
+      id: {type: integer, description: 零部件主键}
+      part_code: {type: text, description: 零部件编码，例如 P-001}
+      name: {type: text, description: 零部件名称}
+      model: {type: text, description: 型号}
+      specification: {type: text, description: 规格}
+      unit: {type: text, description: 计量单位}
+      purchase_price: {type: numeric, description: 采购单价}
+      suggested_retail_price: {type: numeric, description: 建议零售价}
+      stock_warning_value: {type: integer, description: 库存预警值}
+      supplier_id: {type: integer, description: 所属供应商ID}
+      category: {type: text, description: 分类：发动机系统/制动系统/传动系统/悬挂系统/电气系统}
+      description: {type: text, description: 零部件描述}
+
+  orders:
+    description: 采购订单主表
+    columns:
+      id: {type: integer, description: 订单主键}
+      order_number: {type: text, description: 订单编号，例如 PO20260101001}
+      total_amount: {type: numeric, description: 订单总额}
+      status: {type: integer, description: "订单状态：0=待审核,1=已审核,2=已发货,3=已收货,4=已完成"}
+      remark: {type: text, description: 备注}
+      order_time: {type: timestamp, description: 下单时间}
+
+  order_detail:
+    description: 采购订单明细
+    columns:
+      id: {type: integer, description: 明细主键}
+      order_id: {type: integer, description: 所属订单ID}
+      part_id: {type: integer, description: 零部件ID}
+      quantity: {type: integer, description: 采购数量}
+      unit_price: {type: numeric, description: 成交单价}
+      remark: {type: text, description: 明细备注}
+
+  inventory:
+    description: 零部件库存
+    columns:
+      id: {type: integer, description: 库存主键}
+      part_id: {type: integer, description: 零部件ID}
+      current_quantity: {type: integer, description: 当前库存量}
+      safety_stock: {type: integer, description: 安全库存}
+      warehouse_location: {type: text, description: 仓库库位}
+
+joins:
+  - left: parts.supplier_id
+    right: suppliers.id
+    description: 零部件所属供应商
+  - left: order_detail.order_id
+    right: orders.id
+    description: 订单明细所属订单
+  - left: order_detail.part_id
+    right: parts.id
+    description: 订单明细对应零部件
+  - left: inventory.part_id
+    right: parts.id
+    description: 库存对应零部件
+
+metrics:
+  purchase_amount:
+    description: 采购金额
+    sql: sum(order_detail.quantity * order_detail.unit_price)
+    tables: [orders, order_detail]
+  purchase_quantity:
+    description: 采购数量
+    sql: sum(order_detail.quantity)
+    tables: [orders, order_detail]
+  inventory_warning_count:
+    description: 库存预警 SKU 数
+    sql: count(*) filter (where inventory.current_quantity < inventory.safety_stock)
+    tables: [inventory, parts]
+  inventory_value:
+    description: 在库金额
+    sql: sum(inventory.current_quantity * parts.purchase_price)
+    tables: [inventory, parts]
+  avg_purchase_price:
+    description: 平均采购单价
+    sql: avg(parts.purchase_price)
+    tables: [parts]
+
+enums:
+  order_status:
+    0: 待审核
+    1: 已审核
+    2: 已发货
+    3: 已收货
+    4: 已完成
+  supplier_status:
+    0: 已停止
+    1: 合作中
+  credit_rating:
+    A: A
+    B: B
+    C: C
+    D: D
+
+examples:
+  - question: 今年每月采购金额趋势
+    tables: [orders, order_detail]
+    sql: |
+      select to_char(date_trunc('month', o.order_time), 'YYYY-MM') as month,
+             sum(d.quantity * d.unit_price) as amount
+      from orders o
+      join order_detail d on d.order_id = o.id
+      where o.order_time >= date_trunc('year', current_date)
+      group by 1
+      order by 1
+  - question: 哪些零件库存低于安全库存
+    tables: [inventory, parts]
+    sql: |
+      select p.part_code, p.name, i.current_quantity, i.safety_stock,
+             (i.safety_stock - i.current_quantity) as shortage
+      from inventory i
+      join parts p on p.id = i.part_id
+      where i.current_quantity < i.safety_stock
+      order by shortage desc
+  - question: 采购金额最高的前5家供应商
+    tables: [suppliers, parts, order_detail, orders]
+    sql: |
+      select s.name, sum(d.quantity * d.unit_price) as amount
+      from suppliers s
+      join parts p on p.supplier_id = s.id
+      join order_detail d on d.part_id = p.id
+      join orders o on o.id = d.order_id
+      group by s.id, s.name
+      order by amount desc
+      limit 5
+  - question: 各分类的平均采购单价和SKU数量
+    tables: [parts]
+    sql: |
+      select category, avg(purchase_price) as avg_price, count(*) as sku_count
+      from parts
+      group by category
+      order by avg_price desc
+  - question: 订单状态分布
+    tables: [orders]
+    sql: |
+      select status, count(*) as order_count, sum(total_amount) as amount
+      from orders
+      group by status
+      order by status
+  - question: 制动系统各供应商的SKU数、平均单价和库存
+    tables: [suppliers, parts, inventory]
+    sql: |
+      select s.name, count(distinct p.id) as sku_count,
+             avg(p.purchase_price) as avg_price,
+             sum(i.current_quantity) as stock
+      from suppliers s
+      join parts p on p.supplier_id = s.id
+      left join inventory i on i.part_id = p.id
+      where p.category = '制动系统'
+      group by s.id, s.name
+      order by sku_count desc
+  - question: 各分类的库存金额
+    tables: [parts, inventory]
+    sql: |
+      select p.category, sum(i.current_quantity * p.purchase_price) as stock_value
+      from parts p
+      join inventory i on i.part_id = p.id
+      group by p.category
+      order by stock_value desc
+  - question: 各分类的库存预警SKU数量
+    tables: [parts, inventory]
+    sql: |
+      select p.category, count(*) as warning_count
+      from inventory i
+      join parts p on p.id = i.part_id
+      where i.current_quantity < i.safety_stock
+      group by p.category
+      order by warning_count desc
+  - question: 某供应商供应的零部件列表
+    tables: [suppliers, parts]
+    sql: |
+      select p.part_code, p.name, p.purchase_price, p.category
+      from parts p
+      join suppliers s on s.id = p.supplier_id
+      where s.name like '%博世%'
+      order by p.id
+  - question: 今年每月的采购数量和采购金额
+    tables: [orders, order_detail]
+    sql: |
+      select to_char(date_trunc('month', o.order_time), 'YYYY-MM') as month,
+             sum(d.quantity) as quantity,
+             sum(d.quantity * d.unit_price) as amount
+      from orders o
+      join order_detail d on d.order_id = o.id
+      where o.order_time >= date_trunc('year', current_date)
+      group by 1
+      order by 1

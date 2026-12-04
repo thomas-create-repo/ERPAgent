@@ -107,6 +107,24 @@ def build_output_contract_prompt(config: dict) -> str:
     return "\n".join(lines)
 
 
+def _resolve_model(value):
+    """把 YAML 里的模型标记解析成 deepagents 可接受的 model。
+
+    - 空 / default：继承主 Agent
+    - non_thinking：快速、非思考模型（SQL 生成、分类等）
+    - 其他字符串：交给 deepagents 按 ``provider:model`` 解析
+    """
+    raw = str(value or "").strip()
+    if not raw or raw == "default":
+        return None
+    if raw == "non_thinking":
+        # 延迟 import，避免 config → subagents 的循环依赖。
+        from ..config import get_llm
+
+        return get_llm(thinking=False, max_tokens=1024)
+    return raw
+
+
 def _parse_interrupt_on(config: dict) -> dict | None:
     """解析 YAML 中的 interrupt_on 配置为框架格式
     
@@ -259,7 +277,12 @@ def resolve_subagent_tools(configs: list[dict], all_tools: list[BaseTool]) -> li
             "system_prompt": config["system_prompt"] + output_contract,
             "tools": matched_tools,
         }
-        
+
+        # 可选：子 Agent 使用独立模型（如 sql-analyst 用非思考模型）
+        model = _resolve_model(config.get("model"))
+        if model is not None:
+            subagent_spec["model"] = model
+
         # 如果有 interrupt_on 配置，添加到规格中
         if interrupt_on:
             subagent_spec["interrupt_on"] = interrupt_on

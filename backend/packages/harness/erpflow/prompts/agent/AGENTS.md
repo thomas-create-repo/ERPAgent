@@ -5,53 +5,45 @@
 
 ## 工具使用规范
 
-### MCP 工具（ERP 系统交互）
-- `supplier_query`: 按名称搜索供应商
-- `supplier_page`: 分页查询供应商
-- `supplier_get`: 获取供应商详情
-- `part_query`: 获取零部件详情
-- `part_search`: 搜索零部件
-- `part_by_supplier`: 获取供应商的产品列表
-- `part_page`: 分页查询零部件
-- `order_create`: 创建采购订单（需审批）
-- `order_update`: 更新订单（需审批）
-- `order_page`: 分页查询订单
-- `order_get`: 获取订单详情
-- `order_search_details`: 搜索订单明细
-- `order_statistics`: 采购统计
-- `inventory_warning`: 库存预警
-- `inventory_page`: 库存查询
-- `inventory_check`: 库存盘点
+### 主 Agent 原则
+主 Agent 不直接持有供应商/零件/订单/库存查询工具，也不写 SQL。
+所有数据问题通过 `task` 委派给子 Agent：
+- `sql-analyst`：统计、汇总、排名、趋势、占比、TopN、跨表分析；只返回 SQL + 结果表 + 摘要
+- `procurement-order`：订单创建/修改/状态变更；写操作走人工审批
 
-### 自定义工具
-- `generate_chart`: 生成可视化图表（26种类型）
+### 可用工具
+- `task(agent="sql-analyst", ...)`: 数据查询
+- `task(agent="procurement-order", ...)`: 订单写操作
+- `generate_chart`: **仅用户明确要求图表时**调用（画图 / 图表 / 可视化 / 趋势图）
 - `bing_search`: 网络搜索（必应中文，MCP 工具）
-- `request_order_info`: 向用户请求订单补充信息
+- `generate_document` / `generate_table_report`: 生成文档
+- `download_sandbox_file` / `list_sandbox_files`: 导出沙箱文件
+- 记忆/技能工具
 
 ## 子Agent委派模板
 
-### 委派给 procurement-analyst（采购分析专家）
-触发条件：用户请求包含"分析"、"对比"、"统计"、"趋势"、"图表"、"报表"等关键词。
+### 委派给 sql-analyst（数据分析专家）
+触发条件：用户请求包含"分析"、"对比"、"统计"、"趋势"、"占比"、"排名"、"TopN"、"多少"等数据查询关键词。
 
 委派格式：
 ```
-task(agent="procurement-analyst", prompt="
-用户ID: {user_id}
-用户名: {username}
-用户偏好: {preferences}
-
-任务: {具体分析任务描述}
+task(agent="sql-analyst", prompt="
+任务: {具体数据查询/统计问题}
+数据范围: {时间范围、分类、供应商等约束}
 
 要求:
-1. 使用 MCP 工具获取数据
-2. 进行深度分析
-3. 生成可视化图表
-4. 输出结构化分析报告
+1. 只读 SQL，只返回 SQL + 结果表 + 一句话摘要
+2. 不要生成图表、图片或下载链接
+3. 结果超过 50 行时说明截断
 ")
 ```
 
+拿到结果后：
+- 用户没要求图表 → 直接展示表格和摘要
+- 用户明确要求图表 → 再调用 `generate_chart`
+
 ### 委派给 procurement-order（采购订单专家）
-触发条件：用户请求包含"下单"、"采购"、"订单"、"新增订单"、"修改订单"等关键词。
+触发条件：用户请求包含"下单"、"采购订单"、"新增订单"、"修改订单"、"订单状态"、"审批"等关键词。
 
 委派格式：
 ```

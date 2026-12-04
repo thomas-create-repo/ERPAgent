@@ -64,6 +64,7 @@ from .sandbox import (
 from .settings import (
     AgentDbSettings,
     AgentSettings,
+    DataSettings,
     ErpSettings,
     LLMSettings,
     McpSettings,
@@ -87,6 +88,17 @@ LLM_REASONING_EFFORT = _settings.llm.reasoning_effort
 AGENT_DB_URL = _settings.agent_db.url
 AGENT_DB_SCHEMA = _settings.agent_db.db_schema
 AGENT_DB_CONNECT_TIMEOUT_SECONDS = _settings.agent_db.connect_timeout_seconds
+
+DATA_AGENT_ENABLED = _settings.data.enabled
+DATA_DB_URL = _settings.data.url
+DATA_DB_SCHEMA = _settings.data.db_schema
+DATA_DB_DIALECT = _settings.data.dialect
+DATA_SQL_MAX_ROWS = _settings.data.max_rows
+DATA_SQL_TIMEOUT_SECONDS = _settings.data.timeout_seconds
+DATA_QDRANT_URL = _settings.data.qdrant_url
+DATA_QDRANT_COLLECTION_PREFIX = _settings.data.qdrant_collection_prefix
+DATA_EMBEDDING_MODEL = _settings.data.embedding_model
+DATA_EMBEDDING_BACKEND = _settings.data.embedding_backend
 
 ERP_BASE_URL = _settings.erp.base_url
 HTTP_TIMEOUT = _settings.erp.http_timeout_seconds
@@ -142,8 +154,13 @@ __all__ = [
     "SANDBOX_CONTAINER", "SANDBOX_TOML", "SANDBOX_TOML_DATA", "SandboxSettings",
     "_load_sandbox_toml", "_sandbox_get", "_to_int", "_to_bool",
     # settings
-    "Settings", "LLMSettings", "ErpSettings", "AgentDbSettings", "McpSettings",
-    "AgentSettings", "TracingSettings", "get_settings", "reset_settings",
+    "Settings", "LLMSettings", "ErpSettings", "AgentDbSettings", "DataSettings",
+    "McpSettings", "AgentSettings", "TracingSettings", "get_settings", "reset_settings",
+    # data agent
+    "DATA_AGENT_ENABLED", "DATA_DB_URL", "DATA_DB_SCHEMA", "DATA_DB_DIALECT",
+    "DATA_SQL_MAX_ROWS", "DATA_SQL_TIMEOUT_SECONDS", "DATA_QDRANT_URL",
+    "DATA_QDRANT_COLLECTION_PREFIX", "DATA_EMBEDDING_MODEL",
+    "DATA_EMBEDDING_BACKEND",
     # llm
     "get_llm", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_TEMPERATURE",
     "LLM_MAX_TOKENS", "LLM_REASONING_EFFORT",

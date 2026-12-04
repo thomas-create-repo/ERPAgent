@@ -60,6 +60,10 @@ _CREATE_ORDER = re.compile(
     r"|下\s*(?:一|1)?\s*[个张笔]?\s*单"
 )
 
+# 便宜的预筛：没有这些词的消息不可能进入订单采集，直接跳过路由模型。
+# 这是每轮对话省一次 LLM 调用的关键；真正判断仍由 _CREATE_ORDER / 模型完成。
+_ORDER_HINT = re.compile(r"订单|下单|新增|创建|新建|修改|审批|采购(?:订单|单)")
+
 
 def is_create_order_intent(text: str) -> bool:
     """规则兜底：只在路由模型不可用/超时时使用。"""
@@ -175,6 +179,8 @@ class OrderIntakeMiddleware(AgentMiddleware[OrderIntakeState, None, Any]):
     # ---------- 意图判定：模型优先，规则兜底 ----------
     def _decide_sync(self, state: OrderIntakeState) -> bool:
         text = self._last_text(state)
+        if not _ORDER_HINT.search(text):
+            return False
         if self._router is None:
             return is_create_order_intent(text)
         try:
@@ -188,6 +194,8 @@ class OrderIntakeMiddleware(AgentMiddleware[OrderIntakeState, None, Any]):
 
     async def _adecide(self, state: OrderIntakeState) -> bool:
         text = self._last_text(state)
+        if not _ORDER_HINT.search(text):
+            return False
         if self._router is None:
             return is_create_order_intent(text)
         try:
@@ -297,11 +305,11 @@ class OrderIntakeMiddleware(AgentMiddleware[OrderIntakeState, None, Any]):
             return request
 
         note = (
-            "\n\n用户已通过表单确认以下订单，字段齐全，可以直接提交：\n"
+            "\n\n用户已通过表单确认以下订单，字段齐全：\n"
             f"{json.dumps(draft, ensure_ascii=False)}\n"
-            "直接调用 order_create，order_data 参数填这段 JSON 字符串；"
-            "不要再向用户索要任何字段，也不要在回复里复述这段 JSON；"
-            "创建前先用表格展示一次订单摘要。"
+            "请委派 procurement-order 子Agent 创建订单，把这段 JSON 作为 "
+            "extracted_data 传入；不要再向用户索要任何字段，也不要在回复里"
+            "复述这段 JSON；创建前先用表格展示一次订单摘要。"
         )
         # system_message.content 可能是 str，也可能被其它中间件改成了
         # content blocks（[{"type": "text", "text": ...}]）；统一取文本再拼接，

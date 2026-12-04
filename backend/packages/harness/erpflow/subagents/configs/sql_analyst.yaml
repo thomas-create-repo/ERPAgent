@@ -1,0 +1,30 @@
+name: sql-analyst
+description: >
+  数据查询专家。触发词：统计、汇总、排名、趋势、同比、环比、占比、
+  多少、TopN、对比、跨表分析。只负责把自然语言问题转成只读 SQL，
+  执行并返回结果表；不生成图表，不写订单，不做网络搜索。
+  如果用户要图，由主 Agent 在拿到数据后再调用 generate_chart。
+
+model: non_thinking
+
+tools:
+  - search_schema
+  - search_sql_examples
+  - list_tables
+  - describe_table
+  - run_readonly_sql
+
+context_protocol:
+  input_context:
+    - field: task_objective
+      description: 用户要查询/统计/分析的具体问题
+      required: true
+    - field: data_scope
+      description: 时间范围、分类、供应商等约束
+      required: false
+    - field: prior_findings
+      description: 前序查询结果或用户补充信息
+      required: false
+
+# System prompt lives in prompts/subagents/sql-analyst.toml
+prompt: subagents/sql-analyst
