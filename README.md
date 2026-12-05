@@ -28,7 +28,7 @@
 
 | 依赖 | 版本 | 用途 |
 |---|---|---|
-| Docker | 24+ | PostgreSQL、Qdrant、代码沙箱 |
+| Docker | 24+ | PostgreSQL、Qdrant、RustFS、代码沙箱 |
 | Python | 3.13+ | 后端与 Mock ERP |
 | [uv](https://docs.astral.sh/uv/) | 最新 | 装 Python 依赖 |
 | Node.js | 18+ | 前端 |
@@ -39,8 +39,8 @@
 ### 1. 起数据库（Docker）
 
 ```bash
-cp .env.example .env          # 先填 DEEPSEEK_API_KEY
-docker compose up -d postgres qdrant
+cp .env.example .env          # 先填 DEEPSEEK_API_KEY / RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY
+docker compose up -d postgres qdrant rustfs
 ```
 
 `.env` 里确认 PostgreSQL 连接（`.env.example` 默认值即可）：
@@ -51,8 +51,20 @@ ERP_DB_URL=postgresql+psycopg2://postgres:postgres123@localhost:5432/erp_agent
 AGENT_DB_SCHEMA=agent_state
 ```
 
-会话、沙箱映射、LangGraph checkpoint 与 Store 都在 PostgreSQL 的
+会话、沙箱映射、LangGraph checkpoint、Store 与 artifact 元数据都在 PostgreSQL 的
 `agent_state` schema 中；记忆在 `agent_memory` schema 中。
+
+产物（outputs）和上传文件（uploads）的唯一持久化存储是 RustFS：
+
+```dotenv
+RUSTFS_ENABLED=true
+RUSTFS_ENDPOINT=http://localhost:9100   # 宿主端口避开 MCP 的 9000
+RUSTFS_BUCKET=erp-agent-artifacts
+```
+
+本地 `/tmp/erp-agent-runtime` 只做沙箱 bind mount 的短期 staging；文件上传到
+RustFS 后会删除。Gateway 通过 `/api/artifacts/{user_id}/{path}` 代理读取。
+RustFS Console 默认只监听 `127.0.0.1:9101`。
 
 DataAgent 的 schema / SQL 示例检索使用 Qdrant；首次启动后灌一次语义层：
 
@@ -208,7 +220,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   │       ├── middlewares/     #   中间件（phase / 沙箱 / 记忆 / 审批等）
 │   │       ├── memory/          #   三层记忆
 │   │       ├── skills/          #   技能加载与渐进披露
-│   │       ├── backends/        #   Docker 沙箱 + 池维护 + 孤儿清理
+│   │       ├── backends/        #   Docker 沙箱 + 池维护 + RustFS artifact service
 │   │       ├── tools/           #   自定义工具 + MCP 客户端
 │   │       ├── integrations/erp #   ERP HTTP 客户端 + 23 个领域工具（唯一实现）
 │   │       ├── subagents/       #   YAML 声明式子 Agent
@@ -225,7 +237,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 ├── docker/                      # 沙箱镜像 Dockerfile
 ├── evals/                       # 业务验收
 ├── docs/                        # 架构说明与验收记录
-├── compose.yaml                 # PostgreSQL / 沙箱镜像
+├── compose.yaml                 # PostgreSQL / Qdrant / RustFS
 └── .env.example
 ```
 

@@ -55,6 +55,25 @@ class DataSettings(BaseModel):
     embedding_backend: str = "auto"
 
 
+class ArtifactSettings(BaseModel):
+    """RustFS / S3-compatible artifact storage.
+
+    RustFS is the only durable store for generated artifacts and uploads.
+    The local filesystem is used only as a short-lived runtime staging area.
+    """
+
+    enabled: bool = True
+    endpoint: str = "http://localhost:9100"
+    access_key: str = ""
+    secret_key: str = ""
+    bucket: str = "erp-agent-artifacts"
+    region: str = "us-east-1"
+    prefix: str = "users"
+    connect_timeout_seconds: int = 5
+    read_timeout_seconds: int = 60
+    max_pool_connections: int = 10
+
+
 class ErpSettings(BaseModel):
     """外部 ERP（真实系统或 Mock）的接入参数。"""
 
@@ -119,6 +138,7 @@ class Settings(BaseModel):
     llm: LLMSettings
     agent_db: AgentDbSettings
     data: DataSettings
+    artifacts: ArtifactSettings
     erp: ErpSettings
     mcp: McpSettings
     sandbox: SandboxSettings
@@ -169,6 +189,18 @@ def _build_settings() -> Settings:
                 "QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-zh-v1.5"
             ),
             embedding_backend=get_env("QDRANT_EMBEDDING_BACKEND", "auto"),
+        ),
+        artifacts=ArtifactSettings(
+            enabled=get_env_bool("RUSTFS_ENABLED", True),
+            endpoint=get_env("RUSTFS_ENDPOINT", "http://localhost:9100") or "",
+            access_key=get_env("RUSTFS_ACCESS_KEY", "") or "",
+            secret_key=get_env("RUSTFS_SECRET_KEY", "") or "",
+            bucket=get_env("RUSTFS_BUCKET", "erp-agent-artifacts") or "erp-agent-artifacts",
+            region=get_env("RUSTFS_REGION", "us-east-1") or "us-east-1",
+            prefix=get_env("RUSTFS_PREFIX", "users") or "users",
+            connect_timeout_seconds=get_env_int("RUSTFS_CONNECT_TIMEOUT_SECONDS", 5),
+            read_timeout_seconds=get_env_int("RUSTFS_READ_TIMEOUT_SECONDS", 60),
+            max_pool_connections=get_env_int("RUSTFS_MAX_POOL_CONNECTIONS", 10),
         ),
         erp=ErpSettings(
             base_url=get_env("ERP_BASE_URL", "http://localhost:8081"),

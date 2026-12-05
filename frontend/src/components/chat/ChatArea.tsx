@@ -14,6 +14,7 @@ interface Props {
   interrupted: boolean;
   interruptData: InterruptData | null;
   pendingQueue: string[];
+  threadId: string;
   phaseLabel: string;
   activityLabel: string;
   error: string | null;
@@ -36,6 +37,7 @@ export default function ChatArea({
   interrupted,
   interruptData,
   pendingQueue,
+  threadId,
   phaseLabel,
   activityLabel,
   error,
@@ -142,7 +144,12 @@ export default function ChatArea({
         />
       )}
 
-      <InputBar onSend={onSend} disabled={streaming} queued={pendingQueue.length} />
+      <InputBar
+        onSend={onSend}
+        disabled={streaming}
+        queued={pendingQueue.length}
+        threadId={threadId}
+      />
     </main>
   );
 }

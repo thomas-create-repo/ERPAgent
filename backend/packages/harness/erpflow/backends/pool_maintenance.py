@@ -14,7 +14,7 @@ from ..config import (
 from ..log_utils import sandbox_logger
 from .sandbox_manager import sandbox_manager
 from .sandbox_reaper import cleanup_stale_user_containers, cleanup_stale_warm
-from .user_data_cleanup import cleanup_expired_user_data
+from .user_data_cleanup import cleanup_expired_user_data, cleanup_stale_runtime_dirs
 
 _started = False
 _lock = threading.Lock()
@@ -53,6 +53,7 @@ def start_maintenance() -> threading.Event:
         # 上次进程可能被强杀；先扫掉未登记的 warm/用户容器，再补池
         cleanup_stale_warm()
         cleanup_stale_user_containers()
+        cleanup_stale_runtime_dirs()
         sandbox_manager.ensure_warm_pool()
     except Exception as exc:
         sandbox_logger.warning(f"Initial warm pool fill failed: {exc}")

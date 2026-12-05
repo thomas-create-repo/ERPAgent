@@ -54,7 +54,7 @@ erpflow  →  app     禁止
 | `middlewares/` | 每个关注点一个中间件 |
 | `memory/` | 三层记忆（HOT=checkpoint / WARM / COLD） |
 | `middlewares/phase.py` | 阶段状态机（planning / executing / result） |
-| `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(PostgreSQL 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) |
+| `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(PostgreSQL 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) `artifact_service`(RustFS 产物/上传持久化) |
 | `tools/` | 自定义工具 + 外部 MCP 客户端 + DataAgent 只读查询工具 |
 | `data/` | DataAgent：`SqlSource` 适配器、语义层、sqlglot 只读校验、Qdrant 检索（可选） |
 | `integrations/erp/` | ERP HTTP 客户端、状态字典、审批事实查询、23 个领域工具（唯一实现） |
@@ -81,7 +81,8 @@ erpflow  →  app     禁止
    优先级：显式环境变量 > `.env`（`load_env(override=False)`）> 代码默认值。
 2. **单例**：只允许 `agent_sessions`、`sandbox_manager`、`sandbox_cache`、`erpflow.store._store` 这类
    "进程级资源"，且必须提供测试可重置的入口。
-3. **持久化**：会话元数据/展示消息/trace 一律走 `app/repositories/conversations`；harness 只碰自己的集合
+3. **持久化**：会话元数据/展示消息/trace 一律走 `app/repositories/conversations`；产物/上传文件走
+   `erpflow.backends.artifact_service`（RustFS + `agent_state.artifacts`）；harness 只碰自己的集合
    （`langgraph_store`、`sandbox_cache`）。
 4. **SSE 契约**：前端只认 `event: <name>\ndata: <json>`；新增事件必须同时更新
    `app/services/sse.py` 与 `docs/ARCHITECTURE.md` 的事件列表。
@@ -99,3 +100,5 @@ erpflow  →  app     禁止
 - `langgraph-api 0.7.103` 已 EOL（官方建议 0.18.x）。当前与参考项目保持一致钉在 `>=0.7,<0.8`，
   升级需单独验证运行时 API 变化。
 - 沙箱镜像已升到 `python:3.13-slim`，需重新 `docker compose build sandbox` 才生效。
+- 产物与上传文件持久化在 RustFS（宿主机 `9100`，避开 MCP 的 `9000`）；本地 `/tmp/erp-agent-runtime` 只是运行时 staging，不是持久化存储。
+- 沙箱以宿主 UID:GID 运行（`SANDBOX_RUN_USER`）；不要把默认用户改回 root，否则 bind mount 产物会变成 root:root，宿主无法 unlink，触发重复上传。

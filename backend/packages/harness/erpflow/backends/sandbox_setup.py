@@ -59,6 +59,9 @@ class SandboxConfig:
     # 安全容器创建失败时是否允许退回无防护容器；默认 fail closed。
     allow_insecure_fallback: bool = SANDBOX_CONTAINER["allow_insecure_fallback"]
 
+    # 容器运行用户。默认宿主 UID:GID，避免 bind mount 产物变成 root:root。
+    user: str = SANDBOX_CONTAINER.get("user", "")
+
     # --- 多语言运行时 ---
     # 指定需要安装的运行时列表: ["python", "go", "node"]
     runtimes: list[str] = field(default_factory=lambda: list(SANDBOX_CONTAINER["runtimes"]))
@@ -162,18 +165,24 @@ def create_secure_sandbox(config: SandboxConfig | None = None) -> CustomOpenSand
         pass
 
     # 构建安全参数
+    # tmpfs 必须对容器运行用户可写；容器默认宿主 UID:GID，
+    # 这些 mount point 本身由 Docker 以 root 创建，所以显式给 mode。
     tmpfs = {
-        "/tmp": f"rw,noexec,nosuid,size={config.tmpfs_size}",
+        "/tmp": f"rw,noexec,nosuid,mode=1777,size={config.tmpfs_size}",
         # 兼容旧路径；新工具统一使用 /mnt/user-data。
-        "/workspace": f"rw,noexec,nosuid,size={config.workspace_size}",
+        "/workspace": f"rw,noexec,nosuid,mode=0777,size={config.workspace_size}",
         # workspace 是临时的（Q3=A）；uploads/outputs 由 bind mount 覆盖。
-        config.work_dir: f"rw,noexec,nosuid,size={config.workspace_size}",
+        config.work_dir: f"rw,noexec,nosuid,mode=0777,size={config.workspace_size}",
         # Python 依赖必须放在可执行挂载点：workspace 是 noexec，
         # 从那里加载 C 扩展会 "failed to map segment from shared object"。
-        SANDBOX_PYTHON_PACKAGES_DIR: f"rw,exec,nosuid,nodev,size={config.pydeps_size}",
+        SANDBOX_PYTHON_PACKAGES_DIR: (
+            f"rw,exec,nosuid,nodev,mode=0777,size={config.pydeps_size}"
+        ),
         # ``--read-only`` 会让根目录下的 /skills 不可写；Skills 同步、
         # 用户 Skills 恢复都必须在独立的可写挂载点完成。
-        SANDBOX_SKILLS_DIR: f"rw,nosuid,nodev,size={config.skills_size}",
+        SANDBOX_SKILLS_DIR: (
+            f"rw,nosuid,nodev,mode=0777,size={config.skills_size}"
+        ),
     }
 
     # 宿主机 bind mount（uploads/outputs）。Docker SDK 要求 host path 为绝对路径。
@@ -201,24 +210,30 @@ def create_secure_sandbox(config: SandboxConfig | None = None) -> CustomOpenSand
     # user_data_mounts=false）；避免在只读 rootfs 上 mkdir 失败。
     if SANDBOX_UPLOADS_DIR not in bind_targets:
         tmpfs[SANDBOX_UPLOADS_DIR] = (
-            f"rw,noexec,nosuid,size={config.uploads_size}"
+            f"rw,noexec,nosuid,mode=0777,size={config.uploads_size}"
         )
     if SANDBOX_OUTPUTS_DIR not in bind_targets:
         tmpfs[SANDBOX_OUTPUTS_DIR] = (
-            f"rw,noexec,nosuid,size={config.outputs_size}"
+            f"rw,noexec,nosuid,mode=0777,size={config.outputs_size}"
         )
     host_config_kwargs["tmpfs"] = tmpfs
 
     # 网络模式（已通过白名单校验）
     host_config_kwargs["network_mode"] = network_mode
 
+    # 以宿主 UID/GID 运行，bind mount 产物归后端用户所有，host 可删除。
+    if config.user:
+        host_config_kwargs["user"] = config.user
+
     # Capability 安全
     if config.drop_all_caps:
         host_config_kwargs["cap_drop"] = ["ALL"]
-        # 仅添加运行必需的最小 Capability。
-        # DAC_OVERRIDE 用于写宿主机 bind mount（宿主 UID 创建的目录，容器 root
-        # 不是 owner）。若改为以宿主 UID 运行容器，可移除它。
-        host_config_kwargs["cap_add"] = ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"]
+        # root 容器写宿主 bind mount 时才需要 DAC_OVERRIDE/CHOWN。
+        # 非 root 运行用户不赋予任何额外 capability。
+        if not config.user or config.user in {"0", "0:0", "root"}:
+            host_config_kwargs["cap_add"] = [
+                "CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"
+            ]
 
     # seccomp 安全策略
     # 内联策略内容而非传路径：Docker Desktop 的 daemon 跑在独立的
@@ -298,6 +313,7 @@ def create_secure_sandbox(config: SandboxConfig | None = None) -> CustomOpenSand
                 for host_path, container_path in config.volumes.items()
             } or None,
             network_mode=network_mode,
+            **({"user": config.user} if config.user else {}),
         )
         sandbox_logger.info(
             f"Basic sandbox created (INSECURE fallback): "

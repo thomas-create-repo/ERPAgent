@@ -15,6 +15,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
+from erpflow.backends.artifact_service import (
+    UPLOAD_KIND,
+    ArtifactStoreUnavailable,
+    artifact_service,
+)
 from erpflow.backends.user_data import ensure_user_data_dirs, uploads_dir
 from erpflow.config import SANDBOX_MAX_UPLOAD_MB, SANDBOX_MAX_USER_UPLOAD_MB
 from erpflow.log_utils import web_logger
@@ -114,9 +119,10 @@ async def _save_upload(upload: UploadFile, target: Path, usage_start: int = 0) -
 @router.post("")
 async def upload_files(
     user_id: str = Form(...),
+    thread_id: str = Form(""),
     files: list[UploadFile] = File(...),
 ):
-    """上传一个或多个文件到当前用户的 uploads 目录。"""
+    """上传文件：生产环境直接写 RustFS，本地目录只做当前沙箱的 staging。"""
     user_id = (user_id or "").strip()
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id 不能为空")
@@ -128,23 +134,91 @@ async def upload_files(
         base.mkdir(parents=True, exist_ok=True)
 
         saved = []
-        usage = _current_usage(base)
+        if artifact_service.enabled:
+            try:
+                usage = await asyncio.to_thread(artifact_service.upload_usage, user_id)
+            except ArtifactStoreUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            remote_names = {
+                record.relative_path
+                for record in await asyncio.to_thread(
+                    artifact_service.list, user_id, kind=UPLOAD_KIND
+                )
+            }
+        else:
+            usage = _current_usage(base)
+            remote_names = set()
+
         for upload in files:
             try:
-                target = _unique_target(base, upload.filename or "")
+                original = safe_filename(upload.filename or "")
+                if artifact_service.enabled:
+                    target_name = original
+                    if target_name in remote_names:
+                        stem = Path(original).stem or original
+                        suffix = Path(original).suffix
+                        target_name = f"{stem}-{uuid.uuid4().hex[:8]}{suffix}"
+                    target = resolve_under(base, target_name)
+                else:
+                    target = _unique_target(base, original)
                 size = await _save_upload(upload, target, usage_start=usage)
             except UnsafePathError as exc:
                 raise HTTPException(status_code=400, detail=f"文件名非法: {exc}") from exc
+
+            if artifact_service.enabled:
+                try:
+                    record = await asyncio.to_thread(
+                        artifact_service.put_file,
+                        user_id,
+                        target.name,
+                        target,
+                        kind=UPLOAD_KIND,
+                        thread_id=thread_id.strip() or None,
+                    )
+                except Exception as exc:
+                    target.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"上传到 RustFS 失败: {exc}",
+                    ) from exc
+                remote_names.add(record.relative_path)
+                saved.append({"filename": record.filename, "size": record.size})
+            else:
+                saved.append({"filename": target.name, "size": size})
             usage += size
-            saved.append({"filename": target.name, "size": size})
 
     web_logger.info(f"Uploaded {len(saved)} file(s) for user {user_id}")
     return {"user_id": user_id, "files": saved}
 
 
 @router.get("")
-async def list_uploads(user_id: str):
-    """列出当前用户的上传文件。"""
+async def list_uploads(user_id: str, thread_id: str | None = None):
+    """列出当前用户的上传文件（RustFS 元数据）。"""
+    if artifact_service.enabled:
+        try:
+            records = await asyncio.to_thread(
+                artifact_service.list,
+                user_id,
+                kind=UPLOAD_KIND,
+                thread_id=thread_id,
+            )
+        except ArtifactStoreUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {
+            "user_id": user_id,
+            "files": [
+                {
+                    "filename": record.filename,
+                    "size": record.size,
+                    "modified_at": record.updated_at.timestamp()
+                    if record.updated_at
+                    else 0,
+                    "thread_id": record.thread_id,
+                }
+                for record in records
+            ],
+        }
+
     ensure_user_data_dirs(user_id)
     base = uploads_dir(user_id)
     base.mkdir(parents=True, exist_ok=True)
@@ -161,15 +235,31 @@ async def list_uploads(user_id: str):
 
 @router.delete("/{filename}")
 async def delete_upload(filename: str, user_id: str):
-    """删除一个上传文件（只允许 uploads 目录内的单文件名）。"""
+    """删除一个上传文件（RustFS 对象 + 元数据 + staging 副本）。"""
     ensure_user_data_dirs(user_id)
     base = uploads_dir(user_id)
     try:
         target = resolve_under(base, filename)
     except UnsafePathError as exc:
         raise HTTPException(status_code=400, detail=f"文件名非法: {exc}") from exc
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail=f"文件不存在: {filename}")
-    target.unlink()
+
+    if artifact_service.enabled:
+        try:
+            deleted = await asyncio.to_thread(
+                artifact_service.delete,
+                user_id,
+                filename,
+                kind=UPLOAD_KIND,
+            )
+        except ArtifactStoreUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if deleted == 0:
+            raise HTTPException(status_code=404, detail=f"文件不存在: {filename}")
+        target.unlink(missing_ok=True)
+    else:
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"文件不存在: {filename}")
+        target.unlink()
+
     web_logger.info(f"Deleted upload {filename} for user {user_id}")
     return {"user_id": user_id, "deleted": filename}

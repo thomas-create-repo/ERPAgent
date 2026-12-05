@@ -11,6 +11,8 @@ from pathlib import Path
 # 必须放在 import erpflow 之前；load_env(override=False) 保证这里设置的值优先于 .env。
 os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
+# Unit tests default to the local fallback; RustFS integration tests opt in.
+os.environ.setdefault("RUSTFS_ENABLED", "false")
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 

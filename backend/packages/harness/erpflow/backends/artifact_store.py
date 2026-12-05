@@ -1,13 +1,12 @@
-"""用户产物的统一访问层。
+"""产物路径工具（运行时 staging + 稳定 URL）。
 
-产物已经在沙箱启动时通过 bind mount 落到宿主机：
+沙箱把产物写到容器内 ``/mnt/user-data/outputs``，bind mount 到：
 
-``backend/.sandbox/users/<user>/user-data/outputs``
-``<-> /mnt/user-data/outputs``
+``/tmp/erp-agent-runtime/users/<user>/user-data/outputs``
 
-因此浏览器不需要再从容器读一遍，也不需要复制到 ``backend/download``。
-本模块只负责把“用户 + 输出目录相对路径”解析成一个安全的宿主机路径，
-并生成稳定的同源 URL。未来接 S3/MinIO 时，保持同样的接口即可。
+这是短期 staging，不是持久化存储；真正的对象在 RustFS，由
+:mod:`erpflow.backends.artifact_service` 管理。本模块只负责把“用户 +
+输出目录相对路径”解析成安全的 staging 路径，并生成稳定的同源 URL。
 """
 from __future__ import annotations
 
@@ -59,7 +58,7 @@ def output_relative_path(remote_path: str) -> str | None:
 
 
 class ArtifactStore:
-    """本地文件系统实现；接口语义保持不变即可替换为对象存储。"""
+    """运行时 staging 路径解析；持久化由 RustFS artifact service 负责。"""
 
     def root_for(self, user_id: str) -> Path:
         return outputs_dir(user_id)

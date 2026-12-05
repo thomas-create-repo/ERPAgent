@@ -22,6 +22,23 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
+  # S3-compatible object storage. The backend connects to localhost:9100;
+  # do not use 9000 here because MCP Server already defaults to 9000.
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: ERP_rustfs
+    ports:
+      - "127.0.0.1:9100:9000"   # S3 API
+      - "127.0.0.1:9101:9001"   # Console (local only)
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY in .env}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - rustfs-data:/data
+    command: ["server", "/data"]
+
 volumes:
   pg-data:
   qdrant-data:
+  rustfs-data:

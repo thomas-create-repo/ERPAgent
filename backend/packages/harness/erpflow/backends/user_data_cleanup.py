@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import time
 from datetime import datetime, timedelta
 
 from ..config import (
@@ -123,14 +125,89 @@ def cleanup_expired_user_data(
                 sandbox_logger.debug(f"Skip cleanup for active user {user_id}")
                 continue
 
+        # 容器已不在运行：先把 outputs 补传到 RustFS，再按 TTL 清理 staging。
+        outputs = data_root / "outputs"
+        outputs_safe = True
+        try:
+            from .artifact_service import artifact_service
+
+            if artifact_service.enabled and outputs.is_dir():
+                artifact_service.flush_outputs(user_id, outputs)
+                outputs_safe = not any(
+                    p.is_file() and not p.is_symlink() for p in outputs.rglob("*")
+                )
+        except Exception as exc:
+            outputs_safe = False
+            sandbox_logger.warning(
+                f"Artifact flush during cleanup failed for {user_id}: {exc}"
+            )
+
         if uploads_days > 0:
             removed += _delete_old_files(data_root / "uploads", uploads_cutoff)
-        if outputs_days > 0:
-            removed += _delete_old_files(data_root / "outputs", outputs_cutoff)
+        if outputs_days > 0 and outputs_safe:
+            removed += _delete_old_files(outputs, outputs_cutoff)
 
     if removed:
         sandbox_logger.info(f"Removed {removed} expired user-data file(s)")
     return removed
 
 
-__all__ = ["cleanup_expired_user_data"]
+def cleanup_stale_runtime_dirs(max_age_seconds: int = 3600) -> int:
+    """Flush and remove runtime staging dirs left by a crashed process.
+
+    Running containers are skipped. A directory is only removed after its
+    outputs have been uploaded (or if there are no outputs).
+    """
+    active_names = _active_container_names()
+    if active_names is None:
+        return 0
+    users_root = SANDBOX_DATA_ROOT / "users"
+    if not users_root.is_dir():
+        return 0
+    cutoff = time.time() - max(0, max_age_seconds)
+    removed = 0
+    for user_dir in users_root.iterdir():
+        if not user_dir.is_dir():
+            continue
+        data_root = user_dir / "user-data"
+        meta_path = data_root / META_FILENAME
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            user_id = str(meta["user_id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        prefix = _container_prefix_for_user(user_id)
+        if any(name.startswith(prefix) for name in active_names):
+            continue
+        try:
+            if data_root.stat().st_mtime > cutoff:
+                continue
+        except OSError:
+            continue
+        outputs = data_root / "outputs"
+        try:
+            from .artifact_service import artifact_service
+
+            if artifact_service.enabled and outputs.is_dir():
+                artifact_service.flush_outputs(user_id, outputs)
+                if any(
+                    p.is_file() and not p.is_symlink() for p in outputs.rglob("*")
+                ):
+                    sandbox_logger.warning(
+                        f"Keep runtime outputs for {user_id}: upload still pending"
+                    )
+                    continue
+        except Exception as exc:
+            sandbox_logger.warning(
+                f"Artifact flush during runtime cleanup failed for {user_id}: {exc}"
+            )
+            # Keep the staging dir so a later cleanup can retry.
+            continue
+        shutil.rmtree(user_dir, ignore_errors=True)
+        removed += 1
+    if removed:
+        sandbox_logger.info(f"Removed {removed} stale runtime user-data dir(s)")
+    return removed
+
+
+__all__ = ["cleanup_expired_user_data", "cleanup_stale_runtime_dirs"]

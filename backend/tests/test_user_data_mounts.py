@@ -177,3 +177,26 @@ def test_invalid_seccomp_profile_fails_closed(tmp_path):
     )
     with pytest.raises(RuntimeError, match="seccomp"):
         create_secure_sandbox(config)
+
+
+def test_secure_sandbox_runs_as_host_user_and_writable_tmpfs(monkeypatch):
+    import os
+
+    fake_client = MagicMock()
+    fake_client.containers.get.side_effect = docker.errors.NotFound("missing")
+    fake_client.containers.run.return_value = MagicMock(id="abc123")
+    config = SandboxConfig(name="erp-sandbox-uid-test")
+
+    with patch("erpflow.backends.sandbox_setup.docker.from_env", return_value=fake_client), \
+         patch("erpflow.backends.sandbox_setup.CustomOpenSandbox"), \
+         patch("erpflow.backends.sandbox_setup._init_runtimes"):
+        create_secure_sandbox(config)
+
+    kwargs = fake_client.containers.run.call_args.kwargs
+    assert kwargs["user"] == f"{os.getuid()}:{os.getgid()}"
+    # The sandbox user must be able to write workspace/skills/pydeps tmpfs.
+    assert "mode=0777" in kwargs["tmpfs"][config.work_dir]
+    assert "mode=0777" in kwargs["tmpfs"]["/opt/pydeps"]
+    assert "mode=0777" in kwargs["tmpfs"]["/skills"]
+    # Non-root does not get the old root-only capability set.
+    assert "cap_add" not in kwargs

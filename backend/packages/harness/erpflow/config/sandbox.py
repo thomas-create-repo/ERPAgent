@@ -69,7 +69,9 @@ SANDBOX_PYTHON_PACKAGES_DIR = _sandbox_get(
 )
 
 # 宿主机 user-data 根目录：``backend/.sandbox/``（可被 TOML/环境变量覆盖）。
-_raw_data_root = _sandbox_get("", "data_root", "SANDBOX_DATA_ROOT", ".sandbox")
+_raw_data_root = _sandbox_get(
+    "", "data_root", "SANDBOX_DATA_ROOT", "/tmp/erp-agent-runtime"
+)
 SANDBOX_DATA_ROOT = Path(_raw_data_root).expanduser()
 if not SANDBOX_DATA_ROOT.is_absolute():
     SANDBOX_DATA_ROOT = (BACKEND_ROOT / SANDBOX_DATA_ROOT).resolve()
@@ -155,6 +157,12 @@ SANDBOX_CONTAINER = {
     # 安全容器创建失败时是否允许退回无防护容器；默认 fail closed。
     "allow_insecure_fallback": _sandbox_get(
         "container", "allow_insecure_fallback", None, False, _to_bool
+    ),
+    # 以宿主机 UID/GID 运行沙箱，保证 bind mount 里的产物归后端用户所有。
+    # 这样 upload 后 host 侧 unlink 不会 Permission denied（root 写、宿主删不掉）。
+    "user": (
+        _sandbox_get("container", "user", "SANDBOX_RUN_USER", "")
+        or f"{os.getuid()}:{os.getgid()}"
     ),
 }
 

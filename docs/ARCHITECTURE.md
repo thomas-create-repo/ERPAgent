@@ -91,12 +91,15 @@ ERP 后端 (:8081)
 ## 6. 沙箱
 
 - 7 层防护：只读根文件系统、`--tmpfs /tmp`、内存/CPU 上限、网络隔离、`cap-drop ALL`、seccomp、PID 限制
+- 容器以宿主 UID:GID 运行（`SANDBOX_RUN_USER`）；bind mount 产物归后端用户，避免 root 写文件后宿主无法删除导致重复上传
+- 可写 tmpfs 显式声明 `mode=0777`，确保非 root 运行用户可写 workspace/skills/pydeps
 - 安全容器创建失败默认 **fail closed**；只有 `allow_insecure_fallback=true` 才允许开发回退
 - 网络模式只允许 `none` / `bridge`，默认 `none`
 - 用户数据目录（每个用户一个容器）：
-  - 宿主机：`backend/.sandbox/users/{user_id}/user-data/{uploads,outputs}`
+  - 宿主机：`/tmp/erp-agent-runtime/users/{user_id}/user-data/{uploads,outputs}`（仅 runtime staging）
   - 容器：`/mnt/user-data/uploads`、`/mnt/user-data/outputs`（rw bind mount）
-  - `/mnt/user-data/workspace` 是 tmpfs，不持久化（Q3=A）
+  - `/mnt/user-data/workspace` 是 tmpfs，不持久化
+  - 产物/上传文件的持久化存储在 RustFS；staging 在容器销毁/启动清理时上传后删除
   - `user-data_mounts=true` 时 warm pool 自动停用（认领后无法补挂载）
 - Python 依赖安装在 `/opt/pydeps`（exec tmpfs），不能用 noexec 的 workspace
 - 五态生命周期：预热池 → 认领 → PostgreSQL 缓存 → 新建 → 销毁
@@ -105,16 +108,20 @@ ERP 后端 (:8081)
 - Agent run 通过 `SandboxHealthMiddleware` 持有 lease，空闲回收不会误删运行中的容器
 - 启动期同时清理未登记的 warm 容器与超过安全年龄的孤儿用户容器
 - `sandbox_cache` 以 `user_id` 为主键；健康检查会实际 exec `true`
+- RustFS artifact 元数据在 `agent_state.artifacts`；同一 `(user_id, kind, relative_path)` 只有一条 `ready` 记录
 - `install_skill` 只写当前用户沙箱 + PostgreSQL 用户级 Store，不再写宿主全局 skills
 - `web_fetch` / `install_skill` 默认拒绝私网/loopback/链路本地地址，并限制下载与解压大小
 - 下载文件名统一经 `tools/path_safety.py` 做单文件名 + containment 校验；宿主机本地回退默认关闭
-- 上传接口写入 `user-data/uploads`；`max_upload_mb` 限制单文件大小
-- `user_data_cleanup.py` 按 `uploads_ttl_days` / `outputs_ttl_days` 清理过期文件；有运行中容器的用户跳过
+- 上传接口流式写 RustFS，并在当前沙箱 staging 留一份；`max_upload_mb` 限制单文件大小
+- `backends/artifact_service.py` 负责 S3/RustFS 上传、元数据、代理读取、删除、uploads 水合
+- `artifact_id` 每次唯一，`(user_id, kind, relative_path)` 只有一条 `ready` 记录；旧版本保留到会话/用户删除
+- `user_data_cleanup.py` 在容器销毁/启动清理时先 flush outputs 到 RustFS，再删除 staging
 - `backends/` 内按关注点分工：
   - `sandbox_manager.py` 状态机与编排（池、认领、重建、租约、健康、空闲回收）
   - `sandbox_entry.py` 条目元数据 + 容器创建 + user-data 挂载路径
   - `sandbox_cache.py` `agent_state.sandbox_cache` 表读写（user→container 映射）
   - `sandbox_reaper.py` 启动期孤儿 warm 容器清理（只读命名前缀 + 缓存）
+  - `artifact_service.py` RustFS 持久化、uploads 水合、outputs flush、删除
 
 ## 7. API 端点
 
@@ -125,9 +132,11 @@ ERP 后端 (:8081)
 | GET | `/api/chat/{thread_id}/state` | 是否处于中断中 |
 | GET | `/api/history?user_id=` | 会话列表 |
 | GET | `/api/history/{thread_id}/messages` | 会话消息 |
-| DELETE | `/api/history/{thread_id}` | 删除会话（硬删除） |
-| GET | `/api/download/{user_key}/{filename}` | 用户级回退下载生成的文档/图表 |
-| POST | `/api/uploads` | 上传文件到当前用户的 `user-data/uploads`（form：`user_id` + `files`） |
+| DELETE | `/api/history/{thread_id}` | 删除会话（硬删除，含该会话的 RustFS artifacts） |
+| GET | `/api/artifacts?user_id=&thread_id=&kind=` | 列出当前用户的产物/上传文件 |
+| GET | `/api/artifacts/{user_id}/{path}` | 从 RustFS 代理读取产物（支持 Range） |
+| GET | `/api/download/{user_key}/{filename}` | 旧路由；RustFS 开启时返回 410 |
+| POST | `/api/uploads` | 上传文件到 RustFS（form：`user_id` + 可选 `thread_id` + `files`） |
 | GET | `/api/uploads?user_id=` | 列出当前用户的上传文件 |
 | DELETE | `/api/uploads/{filename}?user_id=` | 删除上传文件 |
 | GET | `/api/mcp/servers` | MCP server 列表及启用状态 |
@@ -140,7 +149,8 @@ ERP 后端 (:8081)
 
 - `backend/packages/harness/erpflow/subagents/configs/*.yaml`：子 Agent 工具集与提示词
 - `backend/config/sandbox_config.toml`：沙箱资源与镜像
-- `.env`：模型、数据库、ERP 地址、记忆开关（见 `.env.example`）
+- `.env`：模型、数据库、ERP 地址、RustFS、记忆开关（见 `.env.example`）
+- RustFS：`RUSTFS_ENDPOINT`（默认 `http://localhost:9100`）、`RUSTFS_BUCKET`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`
 
 ## 9. 评测与验收
 

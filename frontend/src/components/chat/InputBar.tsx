@@ -8,12 +8,14 @@ interface Props {
   onSend: (message: string) => void;
   disabled?: boolean;
   queued?: number;
+  threadId?: string;
 }
 
 export default function InputBar({
   onSend,
   disabled,
   queued = 0,
+  threadId,
 }: Props) {
   const [input, setInput] = useState("");
   const [uploaded, setUploaded] = useState<UploadResult[]>([]);
@@ -74,7 +76,7 @@ export default function InputBar({
     setError(null);
     setUploading(true);
     try {
-      const results = await uploadFiles(files);
+      const results = await uploadFiles(files, threadId);
       setUploaded((prev) => {
         const names = new Set(prev.map((f) => f.filename));
         return [...prev, ...results.filter((r) => !names.has(r.filename))];

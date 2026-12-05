@@ -105,6 +105,32 @@ CREATE TABLE IF NOT EXISTS {schema}.sandbox_cache (
 
 CREATE INDEX IF NOT EXISTS idx_sandbox_cache_container
     ON {schema}.sandbox_cache (container_name);
+
+CREATE TABLE IF NOT EXISTS {schema}.artifacts (
+    artifact_id    TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    relative_path  TEXT NOT NULL,
+    object_key     TEXT NOT NULL UNIQUE,
+    filename       TEXT NOT NULL,
+    content_type   TEXT NOT NULL,
+    size           BIGINT NOT NULL,
+    sha256         TEXT NOT NULL,
+    thread_id      TEXT,
+    status         TEXT NOT NULL DEFAULT 'ready',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_user_kind
+    ON {schema}.artifacts (user_id, kind, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_thread
+    ON {schema}.artifacts (thread_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_ready_path
+    ON {schema}.artifacts (user_id, kind, relative_path)
+    WHERE status = 'ready';
 """
     return [stmt.strip() for stmt in sql.split(";") if stmt.strip()]
 

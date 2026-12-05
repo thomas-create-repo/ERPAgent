@@ -105,9 +105,13 @@ export interface UploadResult {
   size: number;
 }
 
-export async function uploadFiles(files: File[]): Promise<UploadResult[]> {
+export async function uploadFiles(
+  files: File[],
+  threadId?: string
+): Promise<UploadResult[]> {
   const form = new FormData();
   form.append("user_id", USER_ID);
+  if (threadId) form.append("thread_id", threadId);
   files.forEach((file) => form.append("files", file));
 
   const res = await fetch(`${BASE_URL}/uploads`, {

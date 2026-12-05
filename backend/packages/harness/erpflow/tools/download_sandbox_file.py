@@ -20,6 +20,11 @@ from urllib.parse import quote
 
 from langchain_core.tools import tool
 
+from ..backends.artifact_service import (
+    OUTPUT_KIND,
+    ArtifactNotFound,
+    artifact_service,
+)
 from ..backends.artifact_store import artifact_store, output_relative_path
 from ..backends.user_data import user_data_dir_name
 from ..config import (
@@ -30,6 +35,7 @@ from ..config import (
     SANDBOX_WORK_DIR,
 )
 from ..log_utils import agent_logger
+from ..memory.run_config import current_thread_id
 from ..runtime_context import get_current_user_id
 from .path_safety import UnsafePathError, resolve_under
 
@@ -94,18 +100,57 @@ def _try_user_data_artifact(remote_path: str) -> str | None:
         local_path = artifact_store.resolve(user_id, relative_path)
     except UnsafePathError:
         return None
-    if not local_path.is_file():
-        return None
 
     filename = local_path.name
-    download_url = artifact_store.url_for(user_id, relative_path)
+    if artifact_service.enabled:
+        with artifact_service.path_lock(user_id, relative_path, kind=OUTPUT_KIND):
+            # 另一个并发导出可能已经上传并删除了文件；返回已有 URL，不重复上传。
+            if not local_path.is_file():
+                try:
+                    record = artifact_service.get(
+                        user_id, relative_path, kind=OUTPUT_KIND
+                    )
+                    return _build_result_message(
+                        record.filename,
+                        record.url,
+                        record.size / 1024,
+                        sandbox=True,
+                        remote_path=remote_path,
+                    )
+                except ArtifactNotFound:
+                    return None
+            size_kb = local_path.stat().st_size / 1024
+            try:
+                record = artifact_service.put_file(
+                    user_id,
+                    relative_path,
+                    local_path,
+                    kind=OUTPUT_KIND,
+                    thread_id=current_thread_id() or None,
+                )
+                download_url = record.url
+            except Exception as exc:
+                agent_logger.warning(f"Artifact upload failed for {local_path}: {exc}")
+                return f"文件已生成，但上传到 RustFS 失败，请稍后重试: {exc}"
+            # 上传已成功；清理失败只记录，不返回“上传失败”诱发 Agent 重试。
+            try:
+                local_path.unlink(missing_ok=True)
+            except OSError as exc:
+                agent_logger.warning(
+                    f"Uploaded but could not remove staging file {local_path}: {exc}"
+                )
+    else:
+        if not local_path.is_file():
+            return None
+        size_kb = local_path.stat().st_size / 1024
+        download_url = artifact_store.url_for(user_id, relative_path)
     agent_logger.info(
         f"Artifact served from user-data outputs: {local_path} -> {download_url}"
     )
     return _build_result_message(
         filename,
         download_url,
-        local_path.stat().st_size / 1024,
+        size_kb,
         sandbox=True,
         remote_path=remote_path,
     )
@@ -187,7 +232,6 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
     """
     user_id = get_current_user_id() or "default_user"
     user_download_dir = DOWNLOAD_DIR / user_data_dir_name(user_id)
-    user_download_dir.mkdir(parents=True, exist_ok=True)
 
     if not filename:
         filename = Path(remote_path).name
@@ -250,13 +294,30 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
             # 解码 base64
             content = base64.b64decode(stdout.strip())
 
-            # 写入下载目录（target 已在 DOWNLOAD_DIR 内解析并校验）
-            target.write_bytes(content)
-
             docker_client.close()
 
+            if artifact_service.enabled:
+                try:
+                    record = artifact_service.put_bytes(
+                        user_id,
+                        filename,
+                        content,
+                        kind=OUTPUT_KIND,
+                        thread_id=current_thread_id() or None,
+                    )
+                    download_url = record.url
+                except Exception as exc:
+                    agent_logger.warning(
+                        f"Artifact upload failed for sandbox file {remote_path}: {exc}"
+                    )
+                    return f"文件已生成，但上传到 RustFS 失败，请稍后重试: {exc}"
+            else:
+                # Local development/test fallback only; production uses RustFS.
+                user_download_dir.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+
             agent_logger.info(
-                f"File downloaded from sandbox: {remote_path} -> {target} ({len(content)} bytes)"
+                f"File downloaded from sandbox: {remote_path} ({len(content)} bytes)"
             )
             return _build_result_message(
                 filename,
@@ -291,14 +352,35 @@ def download_sandbox_file(remote_path: str, filename: str = "") -> str:
                     f"{SANDBOX_MAX_DOWNLOAD_MB} MB)"
                 )
 
-            import shutil
-            shutil.copy2(source, target)
+            if artifact_service.enabled:
+                with artifact_service.path_lock(user_id, filename, kind=OUTPUT_KIND):
+                    try:
+                        record = artifact_service.put_file(
+                            user_id,
+                            filename,
+                            source,
+                            kind=OUTPUT_KIND,
+                            thread_id=current_thread_id() or None,
+                        )
+                    except Exception as exc:
+                        return f"文件已找到，但上传到 RustFS 失败，请稍后重试: {exc}"
+                    download_url = record.url
+                    try:
+                        source.unlink(missing_ok=True)
+                    except OSError as exc:
+                        agent_logger.warning(
+                            f"Uploaded but could not remove staging file {source}: {exc}"
+                        )
+            else:
+                import shutil
+                user_download_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
 
-            agent_logger.info(f"File downloaded (local fallback): {source} -> {target}")
+            agent_logger.info(f"File downloaded (local fallback): {source}")
             return _build_result_message(
                 filename,
                 download_url,
-                source.stat().st_size / 1024,
+                source.stat().st_size / 1024 if source.exists() else 0,
                 sandbox=False,
                 remote_path=remote_path,
             )

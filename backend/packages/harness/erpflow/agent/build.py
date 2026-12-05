@@ -271,6 +271,7 @@ def create_main_agent(
     # ===== 5. 组装中间件栈 =====
     # 自定义中间件
     # Harness 阶段状态机（仅 phase / plan，不做结果审查）
+    from ..middlewares.artifact_flush import ArtifactFlushMiddleware
     from ..middlewares.memory_journal import MemoryJournalMiddleware
     from ..middlewares.memory_retrieval import MemoryRetrievalMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
@@ -361,6 +362,7 @@ def create_main_agent(
             on_rebuild=_rehydrate_after_sandbox_rebuild if managed_sandbox else None,
             check_interval=SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
         ),                                                            # 1. 沙箱健康检查 + 重建
+        ArtifactFlushMiddleware(user_id=user_context.user_id),        # 1.5 每轮结束补传 outputs
         HarnessPhaseMiddleware(),                                     # 2. 阶段状态机（不审查）
         OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
         *memory_before,

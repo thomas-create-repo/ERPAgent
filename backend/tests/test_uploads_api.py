@@ -115,3 +115,43 @@ def test_part_filename_rejected(client):
     assert res.status_code == 400
     assert ".part" in res.text
     assert not (tmp_path / "users" / user_data.user_data_dir_name("alice") / "user-data" / "uploads" / "hidden.part").exists()
+
+
+def test_upload_uses_rustfs_and_thread_id(client, monkeypatch):
+    http, tmp_path = client
+    from types import SimpleNamespace
+
+    calls = []
+
+    class FakeArtifacts:
+        enabled = True
+
+        def upload_usage(self, user_id):
+            return 0
+
+        def list(self, user_id, kind=None, thread_id=None):
+            return []
+
+        def put_file(self, user_id, relative_path, local_path, **kwargs):
+            calls.append((user_id, relative_path, kwargs))
+            return SimpleNamespace(
+                filename=relative_path,
+                size=local_path.stat().st_size,
+                relative_path=relative_path,
+            )
+
+        def delete(self, *args, **kwargs):
+            return 1
+
+    monkeypatch.setattr(uploads_router, "artifact_service", FakeArtifacts())
+    res = http.post(
+        "/api/uploads",
+        data={"user_id": "alice", "thread_id": "thread-1"},
+        files=[("files", ("report.txt", b"hello", "text/plain"))],
+    )
+    assert res.status_code == 200, res.text
+    assert calls and calls[0][2]["kind"] == "upload"
+    assert calls[0][2]["thread_id"] == "thread-1"
+    # Staging file stays for the current sandbox, but RustFS is the source of truth.
+    target = tmp_path / "users" / user_data.user_data_dir_name("alice") / "user-data" / "uploads" / "report.txt"
+    assert target.read_bytes() == b"hello"

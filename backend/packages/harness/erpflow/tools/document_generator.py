@@ -21,10 +21,12 @@ from urllib.parse import quote
 
 from langchain_core.tools import tool
 
+from ..backends.artifact_service import OUTPUT_KIND, artifact_service
 from ..backends.sandbox_holder import get_sandbox
 from ..backends.user_data import user_data_dir_name
 from ..config import DOWNLOAD_DIR, SANDBOX_OUTPUTS_DIR
 from ..log_utils import agent_logger
+from ..memory.run_config import current_thread_id
 from ..runtime_context import get_current_user_id
 from .path_safety import UnsafePathError, resolve_under
 
@@ -253,16 +255,30 @@ def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_n
         except Exception as e:
             agent_logger.warning(f"Sandbox write failed ({e}), falling back to local")
 
-    # 回退：写入本地
-    user_download_dir.mkdir(parents=True, exist_ok=True)
-    file_path.write_text(content, encoding="utf-8")
-    file_size = file_path.stat().st_size
-    download_url = (
-        f"/api/download/{quote(user_data_dir_name(user_id), safe='')}/"
-        f"{quote(file_path.name)}"
-    )
+    # 沙箱不可用：生产环境直接写 RustFS，避免落本地；测试/开发可回退本地。
+    data = content.encode("utf-8")
+    file_size = len(data)
+    if artifact_service.enabled:
+        try:
+            record = artifact_service.put_bytes(
+                user_id,
+                file_path.name,
+                data,
+                kind=OUTPUT_KIND,
+                thread_id=current_thread_id() or None,
+            )
+            download_url = record.url
+        except Exception as exc:
+            return f"文档生成失败：上传到 RustFS 失败: {exc}"
+    else:
+        user_download_dir.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(data)
+        download_url = (
+            f"/api/download/{quote(user_data_dir_name(user_id), safe='')}/"
+            f"{quote(file_path.name, safe='')}"
+        )
 
-    agent_logger.info(f"Document generated locally: {file_path.name} ({file_size} bytes)")
+    agent_logger.info(f"Document generated: {file_path.name} ({file_size} bytes)")
     return (
         f"✅ 文档生成成功!\n"
         f"标题: {title}\n"

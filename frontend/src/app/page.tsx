@@ -514,6 +514,7 @@ export default function Home() {
           interrupted={chat.interrupted}
           interruptData={chat.interruptData}
           pendingQueue={chat.pendingQueue}
+          threadId={chat.threadId}
           phaseLabel={chat.phaseLabel}
           activityLabel={chat.activityLabel}
           error={chat.error}

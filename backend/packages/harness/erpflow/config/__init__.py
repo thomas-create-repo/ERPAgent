@@ -64,6 +64,7 @@ from .sandbox import (
 from .settings import (
     AgentDbSettings,
     AgentSettings,
+    ArtifactSettings,
     DataSettings,
     ErpSettings,
     LLMSettings,
@@ -99,6 +100,17 @@ DATA_QDRANT_URL = _settings.data.qdrant_url
 DATA_QDRANT_COLLECTION_PREFIX = _settings.data.qdrant_collection_prefix
 DATA_EMBEDDING_MODEL = _settings.data.embedding_model
 DATA_EMBEDDING_BACKEND = _settings.data.embedding_backend
+
+RUSTFS_ENABLED = _settings.artifacts.enabled
+RUSTFS_ENDPOINT = _settings.artifacts.endpoint
+RUSTFS_ACCESS_KEY = _settings.artifacts.access_key
+RUSTFS_SECRET_KEY = _settings.artifacts.secret_key
+RUSTFS_BUCKET = _settings.artifacts.bucket
+RUSTFS_REGION = _settings.artifacts.region
+RUSTFS_PREFIX = _settings.artifacts.prefix
+RUSTFS_CONNECT_TIMEOUT_SECONDS = _settings.artifacts.connect_timeout_seconds
+RUSTFS_READ_TIMEOUT_SECONDS = _settings.artifacts.read_timeout_seconds
+RUSTFS_MAX_POOL_CONNECTIONS = _settings.artifacts.max_pool_connections
 
 ERP_BASE_URL = _settings.erp.base_url
 HTTP_TIMEOUT = _settings.erp.http_timeout_seconds
@@ -155,12 +167,18 @@ __all__ = [
     "_load_sandbox_toml", "_sandbox_get", "_to_int", "_to_bool",
     # settings
     "Settings", "LLMSettings", "ErpSettings", "AgentDbSettings", "DataSettings",
-    "McpSettings", "AgentSettings", "TracingSettings", "get_settings", "reset_settings",
+    "ArtifactSettings", "McpSettings", "AgentSettings", "TracingSettings",
+    "get_settings", "reset_settings",
     # data agent
     "DATA_AGENT_ENABLED", "DATA_DB_URL", "DATA_DB_SCHEMA", "DATA_DB_DIALECT",
     "DATA_SQL_MAX_ROWS", "DATA_SQL_TIMEOUT_SECONDS", "DATA_QDRANT_URL",
     "DATA_QDRANT_COLLECTION_PREFIX", "DATA_EMBEDDING_MODEL",
     "DATA_EMBEDDING_BACKEND",
+    # artifact storage (RustFS / S3)
+    "RUSTFS_ENABLED", "RUSTFS_ENDPOINT", "RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY",
+    "RUSTFS_BUCKET", "RUSTFS_REGION", "RUSTFS_PREFIX",
+    "RUSTFS_CONNECT_TIMEOUT_SECONDS", "RUSTFS_READ_TIMEOUT_SECONDS",
+    "RUSTFS_MAX_POOL_CONNECTIONS",
     # llm
     "get_llm", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_TEMPERATURE",
     "LLM_MAX_TOKENS", "LLM_REASONING_EFFORT",

@@ -45,6 +45,13 @@ from .sandbox_entry import (
     user_data_mounts,
     warm_container_name,
 )
+from .user_data import (
+    clear_user_data,
+    ensure_user_data_dirs,
+    outputs_dir,
+    uploads_dir,
+    user_data_root,
+)
 
 
 class SandboxManager:
@@ -99,6 +106,23 @@ class SandboxManager:
             f"SandboxManager initialized (warm_pool={self._warm_pool_size}, "
             f"idle_timeout={effective_idle_timeout}min)"
         )
+
+    def _prepare_runtime_uploads(self, user_id: str) -> None:
+        """Create the runtime staging dirs and hydrate uploads from RustFS.
+
+        This is intentionally before container creation: the sandbox bind mount
+        must point at a directory that already contains the user's uploads.
+        """
+        ensure_user_data_dirs(user_id)
+        try:
+            from .artifact_service import artifact_service
+
+            if artifact_service.enabled:
+                artifact_service.hydrate_uploads(user_id, uploads_dir(user_id))
+        except Exception as exc:
+            raise RuntimeError(
+                f"cannot hydrate uploads for {user_id}; refusing to start sandbox: {exc}"
+            ) from exc
 
     # ============================================================
     # 预热池管理
@@ -260,6 +284,7 @@ class SandboxManager:
                     return current.sandbox
 
         name = user_container_name(user_id)
+        self._prepare_runtime_uploads(user_id)
         sandbox = create_sandbox_container(name, user_id=user_id)
 
         entry = SandboxEntry(
@@ -353,6 +378,23 @@ class SandboxManager:
                 )
                 self._cache.delete_if_current(user_id, container_name)
                 return None
+
+            # /tmp 被清理后，运行中容器的 bind mount 会指向已删除的 inode；
+            # 这种容器不能复用，直接重建。
+            if SANDBOX_USER_DATA_MOUNTS and not user_data_root(user_id).is_dir():
+                sandbox_logger.warning(
+                    f"Cached container {container_name} lost its runtime user-data dir; recreating"
+                )
+                try:
+                    container.stop(timeout=3)
+                    container.remove(force=True)
+                except Exception:
+                    pass
+                self._cache.delete_if_current(user_id, container_name)
+                return None
+
+            # 运行时目录可能在 /tmp 清理后消失；先补齐并水合 uploads。
+            self._prepare_runtime_uploads(user_id)
 
             # 旧版本创建的容器没有 /mnt/user-data bind mount；复用会在
             # bootstrap/mkdir 时失败。检测到不匹配就清理并重建。
@@ -709,11 +751,41 @@ class SandboxManager:
         return entry
 
     def _destroy_entry(self, entry: SandboxEntry) -> None:
-        """在锁外销毁容器；失败不抛出，避免影响其他条目的清理。"""
+        """在锁外销毁容器，并把 outputs 落到 RustFS。
+
+        若上传失败，保留 ``/tmp`` staging 目录，交给启动清理任务重试；容器
+        本身仍会销毁，避免故障容器一直占资源。
+        """
+        upload_ok = True
+        user_id = entry.user_id
+        if user_id:
+            try:
+                from .artifact_service import artifact_service
+
+                if artifact_service.enabled:
+                    outputs = outputs_dir(user_id)
+                    artifact_service.flush_outputs(user_id, outputs)
+                    remaining = [
+                        p for p in outputs.rglob("*")
+                        if p.is_file() and not p.is_symlink()
+                    ] if outputs.is_dir() else []
+                    upload_ok = not remaining
+                    if remaining:
+                        sandbox_logger.warning(
+                            f"Kept runtime outputs for {user_id}: "
+                            f"{len(remaining)} file(s) pending upload"
+                        )
+            except Exception as exc:
+                upload_ok = False
+                sandbox_logger.warning(
+                    f"Failed to flush artifacts for {user_id} before destroy: {exc}"
+                )
         try:
             entry.sandbox.destroy_container()
         except Exception:
             pass
+        if user_id and upload_ok:
+            clear_user_data(user_id)
 
 
 # ============================================================

@@ -2,9 +2,12 @@
 
 只有 HTTP 语义；读写都在 ``app.repositories.conversations``。
 """
-from fastapi import APIRouter, Query
+import asyncio
+
+from fastapi import APIRouter, HTTPException, Query
 
 from app.repositories import conversations as repo
+from erpflow.backends.artifact_service import artifact_service
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 
@@ -23,6 +26,14 @@ async def get_messages(thread_id: str):
 
 @router.delete("/{thread_id}")
 async def delete_conversation(thread_id: str):
-    """删除会话（硬删除，含消息与追踪）"""
+    """删除会话（硬删除，含消息、追踪与该会话的 RustFS 产物）。"""
+    if artifact_service.enabled:
+        try:
+            await asyncio.to_thread(artifact_service.delete_by_thread, thread_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"删除会话产物失败: {exc}",
+            ) from exc
     await repo.delete_conversation(thread_id)
     return {"success": True, "message": f"会话 {thread_id} 已删除"}

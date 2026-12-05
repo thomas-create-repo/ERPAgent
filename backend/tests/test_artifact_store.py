@@ -100,3 +100,22 @@ def test_sandbox_cache_schema_setup_retries_after_failure(monkeypatch):
     cache._ensure_schema(object())
     assert cache._schema_ready is True
     assert calls == [cache._schema, cache._schema]
+
+
+def test_s3_metadata_values_are_ascii():
+    from urllib.parse import quote
+
+    from erpflow.backends.artifact_service import _ascii_metadata
+
+    meta = _ascii_metadata(
+        {
+            "relative_path": "transformer架构图.jpeg",
+            "thread_id": "线程-1",
+            "sha256": "abc123",
+        }
+    )
+
+    assert all(value.isascii() for value in meta.values())
+    assert meta["relative_path"] == quote("transformer架构图.jpeg", safe="")
+    assert meta["thread_id"] == quote("线程-1", safe="")
+    assert meta["sha256"] == "abc123"

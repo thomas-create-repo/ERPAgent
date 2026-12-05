@@ -7,14 +7,15 @@ FastAPI Gateway 装配入口
 - 不承载 Agent 生命周期：Agent 只活在 LangGraph Server 进程
 - 运行：在 ``backend/`` 下 ``uv run python -m app.gateway.app``（监听 8000）
 """
+import asyncio
 from contextlib import asynccontextmanager
 from mimetypes import guess_type
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from app.gateway.config import get_gateway_config
 from app.gateway.routers.chat import router as chat_router
@@ -23,6 +24,12 @@ from app.gateway.routers.mcp import router as mcp_router
 from app.gateway.routers.memory import router as memory_router
 from app.gateway.routers.uploads import router as uploads_router
 from app.repositories.postgres import close_postgres_pool
+from erpflow.backends.artifact_service import (
+    ArtifactNotFound,
+    ArtifactRangeNotSatisfiable,
+    ArtifactStoreUnavailable,
+    artifact_service,
+)
 from erpflow.backends.artifact_store import artifact_store
 from erpflow.config import DOWNLOAD_DIR
 from erpflow.log_utils import web_logger
@@ -34,7 +41,6 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理。"""
     config = get_gateway_config()
     web_logger.info(f"Starting ERP Agent Gateway on {config.host}:{config.port}")
-    DOWNLOAD_DIR.mkdir(exist_ok=True)
     try:
         yield
     finally:
@@ -96,24 +102,102 @@ def create_app() -> FastAPI:
             headers=headers,
         )
 
-    @app.get("/api/artifacts/{user_id}/{file_path:path}")
-    async def artifact_file(user_id: str, file_path: str, download: bool = False):
-        """直接提供当前用户 outputs 下的产物，不再复制到全局 download 目录。
-
-        当前网关还没有登录会话，user_id 仍由调用方传入；生产环境应改为从
-        认证态推导。路径解析与符号链接逃逸由 ArtifactStore 统一处理。
-        """
+    @app.get("/api/artifacts")
+    async def list_artifacts(
+        user_id: str,
+        thread_id: str | None = None,
+        kind: str | None = None,
+    ):
+        """List the current user's RustFS artifacts."""
+        if not artifact_service.enabled:
+            return {"user_id": user_id, "artifacts": []}
         try:
-            resolved = artifact_store.resolve(user_id, file_path)
-        except UnsafePathError as exc:
-            raise HTTPException(status_code=400, detail=f"文件路径非法: {exc}") from exc
-        if not resolved.exists() or not resolved.is_file():
-            raise HTTPException(status_code=404, detail="文件不存在")
-        return _file_response(resolved, resolved.name, force_download=download)
+            records = await asyncio.to_thread(
+                artifact_service.list,
+                user_id,
+                kind=kind,
+                thread_id=thread_id,
+            )
+        except ArtifactStoreUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"user_id": user_id, "artifacts": [record.as_dict() for record in records]}
+
+    @app.get("/api/artifacts/{user_id}/{file_path:path}")
+    async def artifact_file(
+        request: Request,
+        user_id: str,
+        file_path: str,
+        download: bool = False,
+        v: str | None = None,
+    ):
+        """Serve an artifact from RustFS (Gateway proxy, no presigned URL).
+
+        RustFS is private; the browser only sees the same-origin gateway URL.
+        Range requests are forwarded so images/PDFs keep normal browser behavior.
+        """
+        if not artifact_service.enabled:
+            # Local development/tests only. Production always uses RustFS.
+            try:
+                resolved = artifact_store.resolve(user_id, file_path)
+            except UnsafePathError as exc:
+                raise HTTPException(status_code=400, detail=f"文件路径非法: {exc}") from exc
+            if not resolved.exists() or not resolved.is_file():
+                raise HTTPException(status_code=404, detail="文件不存在")
+            return _file_response(resolved, resolved.name, force_download=download)
+
+        try:
+            opened = await asyncio.to_thread(
+                artifact_service.open,
+                user_id,
+                file_path,
+                kind="output",
+                version=v,
+                range_header=request.headers.get("range"),
+            )
+        except ArtifactRangeNotSatisfiable as exc:
+            raise HTTPException(status_code=416, detail="请求的字节范围不可满足") from exc
+        except ArtifactNotFound as exc:
+            raise HTTPException(status_code=404, detail="文件不存在") from exc
+        except ArtifactStoreUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        record = opened.record
+        media_type = record.content_type or "application/octet-stream"
+        inline = (
+            media_type.startswith("image/")
+            or media_type == "application/pdf"
+            or media_type.startswith("text/")
+        )
+        disposition = "attachment" if download or not inline else "inline"
+        encoded_name = quote(record.filename)
+        headers = {
+            "Content-Disposition": f"{disposition}; filename*=utf-8''{encoded_name}",
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": opened.accept_ranges or "bytes",
+        }
+        if opened.content_range:
+            headers["Content-Range"] = opened.content_range
+        if media_type in {"text/html", "image/svg+xml"}:
+            headers["Content-Security-Policy"] = "sandbox allow-scripts"
+        return StreamingResponse(
+            opened.body,
+            media_type=media_type,
+            headers=headers,
+            status_code=206 if opened.content_range else 200,
+        )
 
     @app.get("/api/download/{user_key}/{filename}")
     async def download_file(user_key: str, filename: str, download: bool = False):
-        """用户级回退下载：只允许访问 backend/download/<user_key>/。"""
+        """Legacy download route.
+
+        New artifacts are served by ``/api/artifacts`` from RustFS. The local
+        fallback stays only for tests/local development when RustFS is disabled.
+        """
+        if artifact_service.enabled:
+            raise HTTPException(
+                status_code=410,
+                detail="旧下载路由已停用，请使用 /api/artifacts/{user_id}/{path}",
+            )
         if (
             not user_key
             or user_key in {".", ".."}

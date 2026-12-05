@@ -50,3 +50,5 @@ backend/config/mcp.json
 
 # 向量模型
 embedding/
+# ============ Agent handoff 文档 ============
+handoff_list/

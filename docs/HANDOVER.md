@@ -43,7 +43,7 @@ frontend/
 
 ```bash
 # 依赖
-docker compose up -d postgres
+docker compose up -d postgres qdrant rustfs
 cd backend && uv run langgraph dev --no-browser --no-reload   # :2024
 cd backend && uv run python -m app.gateway.app                # :8000
 cd frontend && npm install && npm run dev                     # :3000
@@ -57,8 +57,9 @@ cd frontend && npm run build
 
 网关文件服务：
 
-- `/api/artifacts/{user_id}/{path}`：用户 outputs / charts / 文档
-- `/api/download/{user_key}/{filename}`：用户级本地回退下载目录
+- `/api/artifacts/{user_id}/{path}`：从 RustFS 代理读取用户产物（支持 Range）
+- `/api/artifacts?user_id=&thread_id=&kind=`：artifact 列表
+- `/api/download/{user_key}/{filename}`：旧路由；RustFS 开启时返回 410
 - 默认文本/图片/PDF 为 `inline`；`?download=1` 时强制 `attachment`
 
 ---
