@@ -80,7 +80,7 @@ class MemoryConfig:
     injection_tokens: int = 600           # WARM 注入硬预算
     max_facts: int = 60                   # 非 pinned 事实上限
     fact_min_confidence: float = 0.6      # 低于此值不落库
-    retrieval_gate: str = "on"            # on | off
+    retrieval_gate: str = "auto"         # on | auto | off（auto=规则优先，规则不确定才问模型）
     slot_gate: str = "heuristic"          # off | heuristic | llm
     keep_gate: str = "off"                # off | llm
     high_impact_review: bool = True       # 价格/审批/结算/黑名单进人工确认
@@ -120,7 +120,7 @@ class MemoryConfig:
             injection_tokens=_env_int("MEMORY_INJECTION_TOKENS", 600),
             max_facts=_env_int("MEMORY_MAX_FACTS", 60),
             fact_min_confidence=_env_float("MEMORY_FACT_MIN_CONFIDENCE", 0.6),
-            retrieval_gate=(os.getenv("MEMORY_RETRIEVAL_GATE", "on") or "on").strip().lower(),
+            retrieval_gate=(os.getenv("MEMORY_RETRIEVAL_GATE", "auto") or "auto").strip().lower(),
             slot_gate=(os.getenv("MEMORY_SLOT_GATE", "heuristic") or "heuristic").strip().lower(),
             keep_gate=(os.getenv("MEMORY_KEEP_GATE", "off") or "off").strip().lower(),
             high_impact_review=_env_bool("MEMORY_HIGH_IMPACT_REVIEW", True),

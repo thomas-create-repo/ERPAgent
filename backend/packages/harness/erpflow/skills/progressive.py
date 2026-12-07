@@ -280,11 +280,51 @@ class SkillCatalog:
 
 
 class ProgressiveSkillsMiddleware(AgentMiddleware):
+    """把技能目录注入 system prompt。
+
+    ``catalog.index()`` 会遍历磁盘并扫描用户 Store；它只在“新一轮对话”时需要
+    重算。这里按 (thread_id, 人类消息数量, 人类消息哈希) 做 turn 级缓存，
+    同一轮里的多次模型调用（含工具循环）复用同一份目录文本。
+    """
+
     def __init__(self, catalog: SkillCatalog) -> None:
         self.catalog = catalog
+        self._cache: tuple[tuple[Any, ...], str] | None = None
+
+    @staticmethod
+    def _turn_key(request: ModelRequest[Any]) -> tuple[Any, ...] | None:
+        messages = getattr(request, "messages", None)
+        if not isinstance(messages, list):
+            # 非 LangGraph 的测试替身（Mock）没有消息列表：不缓存。
+            return None
+        humans = [m for m in messages if str(getattr(m, "type", "") or "") == "human"]
+        last = humans[-1] if humans else None
+        text = getattr(last, "content", "") if last is not None else ""
+        if not isinstance(text, str):
+            text = str(text)
+        try:
+            from ..memory.run_config import current_thread_id
+
+            thread = current_thread_id() or ""
+        except Exception:  # pragma: no cover - 非 LangGraph 环境
+            thread = ""
+        return (thread, len(humans), hash(text))
+
+    def _index(self, request: ModelRequest[Any]) -> str:
+        key = self._turn_key(request)
+        if key is not None and self._cache is not None and self._cache[0] == key:
+            return self._cache[1]
+        text = self.catalog.index()
+        if key is not None:
+            self._cache = (key, text)
+        return text
+
+    def invalidate(self) -> None:
+        """让下一次模型调用重新扫描（安装/删除技能后使用）。"""
+        self._cache = None
 
     def refresh(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
-        text = self.catalog.index()
+        text = self._index(request)
         blocks = list(request.system_message.content_blocks) if request.system_message else []
         found = False
         for i, block in enumerate(blocks):

@@ -1,22 +1,26 @@
 ---
 name: price-comparison
-description: 价格对比 - 供应商报价比价分析
+description: 价格对比 - 供应商报价与 ERP 采购价比价（默认输出对比表）
 scope: procurement
-version: 1.0.0
+version: 2.0.0
 ---
 
 # 价格对比技能
 
 ## 概述
+
 对比不同供应商对同一零部件的报价，分析价格差异原因，给出采购建议。
 
 ## 使用方式
-1. 通过 web_fetch 获取供应商公开报价
-2. 调用 part_search 获取 ERP 内采购价
-3. 对比分析生成价格差异报告
-4. 使用 generate_chart 生成对比图表
 
-## 依赖
-- web_fetch 工具
-- generate_chart 工具
-- part_search MCP 工具
+1. 用 `web_fetch` 获取供应商公开报价（可选，外部参考）。
+2. 委派 `sql-analyst` 获取 ERP 内采购价与供应商归属（不要自己写 SQL，
+   也不要依赖主 Agent 没有的 `part_search`）。
+3. 输出对比表 + 差异原因 + 建议。
+4. 图表只在用户本轮明确要求时追加；否则不要生成。
+
+## 输出要点
+
+- 明确区分“外部参考报价”和“ERP 实际采购价”，不要把两者混为一谈
+- 价差用百分比表示，保留 1 位小数
+- 供应商名与零件名要和 ERP 记录对得上

@@ -80,7 +80,9 @@ class MemoryRetrievalMiddleware(AgentMiddleware):
         retrieve = True
         query = message
         if self._config.retrieval_gate != "off" and message.strip():
-            retrieve, query, reason = should_retrieve(message)
+            retrieve, query, reason = should_retrieve(
+                message, mode=self._config.retrieval_gate
+            )
             middleware_logger.debug(
                 "Memory gate: retrieve=%s reason=%s", retrieve, reason
             )

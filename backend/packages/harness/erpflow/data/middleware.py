@@ -56,7 +56,12 @@ def _append_system_text(message: SystemMessage | None, text: str) -> SystemMessa
 
 
 class SqlContextMiddleware(AgentMiddleware):
-    """按问题注入语义层；同一 system prompt 只注入一次。"""
+    """按问题注入语义层；同一轮只算一次。
+
+    注释里原本写“同一 system prompt 只注入一次”，但 ``request.override`` 不写回
+    state，子 Agent 的每次模型调用都会重新跑 Qdrant 检索。这里按人类消息做
+    turn 级缓存，避免同一任务的多轮工具循环重复检索。
+    """
 
     def __init__(
         self, catalog: SemanticCatalog, retriever=None, max_chars: int = 6000
@@ -64,10 +69,38 @@ class SqlContextMiddleware(AgentMiddleware):
         self._catalog = catalog
         self._retriever = retriever
         self._max_chars = max_chars
+        self._cache: tuple[tuple[Any, ...], str] | None = None
 
     @property
     def name(self) -> str:
         return "SqlContextMiddleware"
+
+    @staticmethod
+    def _turn_key(messages: list[BaseMessage] | None) -> tuple[Any, ...]:
+        humans = [
+            m for m in (messages or [])
+            if str(getattr(m, "type", "") or "") == "human"
+        ]
+        last = humans[-1] if humans else None
+        text = getattr(last, "content", "") if last is not None else ""
+        if not isinstance(text, str):
+            text = str(text)
+        return (len(humans), hash(text))
+
+    def _render_context(self, query: str) -> str:
+        cards = None
+        examples = None
+        if self._retriever is not None:
+            try:
+                cards = self._retriever.search_schema(query, top_k=8) or None
+                examples = self._retriever.search_examples(query, top_k=2) or None
+            except Exception:
+                # Qdrant 是可选增强；失败时回退到本地语义层。
+                cards = None
+                examples = None
+        return self._catalog.render(
+            query, max_chars=self._max_chars, cards=cards, examples=examples
+        )
 
     def _inject(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         message = request.system_message
@@ -86,19 +119,12 @@ class SqlContextMiddleware(AgentMiddleware):
             return request
 
         query = _last_human_text(request.messages)
-        cards = None
-        examples = None
-        if self._retriever is not None:
-            try:
-                cards = self._retriever.search_schema(query, top_k=8) or None
-                examples = self._retriever.search_examples(query, top_k=2) or None
-            except Exception:
-                # Qdrant 是可选增强；失败时回退到本地语义层。
-                cards = None
-                examples = None
-        context = self._catalog.render(
-            query, max_chars=self._max_chars, cards=cards, examples=examples
-        )
+        key = self._turn_key(request.messages)
+        if self._cache is not None and self._cache[0] == key:
+            context = self._cache[1]
+        else:
+            context = self._render_context(query)
+            self._cache = (key, context)
         if not context:
             return request
         return request.override(

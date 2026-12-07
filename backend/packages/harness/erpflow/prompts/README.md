@@ -6,8 +6,8 @@ domain per file. Python modules load them through `erpflow.prompts.loader`.
 ```
 prompts/
 ├── agent/
-│   ├── AGENTS.md              # deepagents memory/operating manual
 │   ├── main.toml              # main system prompt
+│   ├── tooling.toml           # tool + delegation guide (replaces AGENTS.md)
 │   └── memory_usage.toml      # memory instructions appended to main
 ├── memory/
 │   ├── gate.toml              # retrieval gate
@@ -19,9 +19,24 @@ prompts/
 │   └── order_intake.toml      # order-intent classifier
 └── subagents/
     ├── sql-analyst.toml       # NL2SQL 子 Agent（只查询，不画图）
+    ├── report-writer.toml     # 多步调研 + 长文写作（只读，不画图）
     ├── procurement-order.toml
     ├── output_contract.toml   # output-contract fragments
     └── delegation.toml        # delegation-context fragments
+```
+
+## Assembled system prompt
+
+主 Agent 的 system prompt 由三段拼成，**不再**通过 deepagents 的
+`memory=[AGENTS.md]` 注入（那会额外带上 ~5.1k 字符的英文记忆指南，
+并与项目自己的三层记忆争夺“怎么写记忆”的解释权）：
+
+```
+get_prompt("agent/main")         # 角色 / 流程 / 能力 / 规范 / Markdown 格式
++ get_prompt("agent/tooling")    # 工具清单 + 委派要点 + 错误处理
++ get_prompt("agent/memory_usage")  # 三层记忆使用规范（记忆工具开启时）
++ delegation protocol（由 subagents/*.yaml 生成）
++ LIVE_SKILL_CATALOG 占位符
 ```
 
 ## Loading

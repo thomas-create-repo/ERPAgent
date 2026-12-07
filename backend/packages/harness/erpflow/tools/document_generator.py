@@ -4,7 +4,7 @@
 
 核心设计（Harness 思想）：
 - 所有文件必须先生成在 Docker 沙箱内（/mnt/user-data/outputs/）
-- 用户需要下载时，通过 download_sandbox_file 工具从沙箱提取到本地
+- outputs 已挂载时直接导出为 http 链接；否则回退 download_sandbox_file
 - 沙箱不可用时回退到本地生成
 
 使用场景：
@@ -34,6 +34,21 @@ from .path_safety import UnsafePathError, resolve_under
 SANDBOX_OUTPUT_DIR = SANDBOX_OUTPUTS_DIR
 # 本地回退目录：与 gateway 的 /api/download 必须一致
 LOCAL_DOWNLOAD_DIR = DOWNLOAD_DIR
+
+
+def _try_export(sandbox_path: str) -> str | None:
+    """把 outputs 里刚生成的文件直接导出为可访问地址。
+
+    延迟导入避免 download_sandbox_file 与本模块的循环依赖；失败时只记日志，
+    调用方仍可回退到“让模型再调一次下载工具”的两步流程。
+    """
+    try:
+        from .download_sandbox_file import _try_user_data_artifact
+
+        return _try_user_data_artifact(sandbox_path)
+    except Exception as exc:  # pragma: no cover - 依赖运行环境
+        agent_logger.warning(f"Document self-export failed: {exc}")
+        return None
 
 
 @tool
@@ -220,7 +235,11 @@ def _generate_text(title: str, content: str, filename: str) -> str:
 
 
 def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_name: str) -> str:
-    """核心写入逻辑：优先写入沙箱，回退到本地"""
+    """核心写入逻辑：优先写入沙箱，回退到本地
+
+    成功时尽量直接返回可访问的 http 链接，避免模型再跳一次
+    ``download_sandbox_file``。导出失败时保留原来的两步提示。
+    """
     # 再校验一次带扩展名的最终文件名，并用解析后的名字拼两条路径。
     user_id = get_current_user_id() or "default_user"
     user_download_dir = LOCAL_DOWNLOAD_DIR / user_data_dir_name(user_id)
@@ -241,16 +260,23 @@ def _write_to_sandbox_or_local(filename: str, content: str, title: str, format_n
             file_size = len(content.encode("utf-8"))
 
             agent_logger.info(f"Document generated in sandbox: {sandbox_path} ({file_size} bytes)")
-            return (
+            header = (
                 f"✅ 文档已在沙箱中生成!\n"
                 f"标题: {title}\n"
                 f"格式: {format_name}\n"
                 f"文件大小: {file_size / 1024:.1f} KB\n"
-                f"沙箱路径: {sandbox_path}\n"
-                f"\n"
-                f"下一步必须调用 download_sandbox_file 工具，传入沙箱路径: "
-                f"{sandbox_path}；拿到 HTTP 下载链接后再面向用户回复。"
-                f"不要把沙箱路径当作下载链接，也不要在没有导出链接时声称文件可下载。"
+            )
+            # outputs 已 bind mount 时直接上传并返回 URL，省掉模型再调一次下载工具。
+            exported = _try_export(sandbox_path)
+            if exported:
+                return header + "\n" + exported
+            return (
+                header
+                + f"沙箱路径: {sandbox_path}\n"
+                + "\n"
+                + "下一步必须调用 download_sandbox_file 工具，传入沙箱路径: "
+                + f"{sandbox_path}；拿到 HTTP 下载链接后再面向用户回复。"
+                + "不要把沙箱路径当作下载链接，也不要在没有导出链接时声称文件可下载。"
             )
         except Exception as e:
             agent_logger.warning(f"Sandbox write failed ({e}), falling back to local")

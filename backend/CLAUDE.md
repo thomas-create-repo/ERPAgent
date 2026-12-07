@@ -58,7 +58,7 @@ erpflow  →  app     禁止
 | `tools/` | 自定义工具 + 外部 MCP 客户端 + DataAgent 只读查询工具 |
 | `data/` | DataAgent：`SqlSource` 适配器、语义层、sqlglot 只读校验、Qdrant 检索（可选） |
 | `integrations/erp/` | ERP HTTP 客户端、状态字典、审批事实查询、23 个领域工具（唯一实现） |
-| `subagents/` | YAML 声明式子 Agent（`sql-analyst` / `procurement-order`） |
+| `subagents/` | YAML 声明式子 Agent（`sql-analyst` / `procurement-order` / `report-writer`） |
 | `store.py` | `PostgresStore` + 进程级单例 `get_store()` |
 | `config/` | 配置单一入口：`paths.py`（路径 + .env）、`sandbox.py`（TOML > env > 默认）、`settings.py`（env → pydantic 单例）、`llm.py`（get_llm） |
 

@@ -146,3 +146,127 @@ def test_sql_analyst_resolves_only_data_tools():
     }
     assert "model" in sql
     assert not any(tool.name == "generate_chart" for tool in sql["tools"])
+
+
+def test_validate_readonly_rejects_bind_parameters():
+    """DataAgent 只执行自包含 SQL；:name / %(name)s 在执行前就拒绝。"""
+    for sql in (
+        "select * from parts where name like :pattern",
+        "select * from parts where name like %(pattern)s",
+        "select * from parts where id = $1",
+    ):
+        with pytest.raises(SqlValidationError) as caught:
+            validate_readonly(sql, dialect="postgres", max_rows=50)
+        assert caught.value.code == "BIND_PARAM_UNSUPPORTED"
+        assert caught.value.retryable is False
+
+
+def test_validate_readonly_allows_colons_inside_literals_and_comments():
+    """字符串/JSON/注释里的冒号不是绑定参数，不能被误杀。"""
+    for sql in (
+        "select ':name' as s",
+        'select \'{"a":1}\' as raw',
+        "select 1 as x -- :name 50%",
+        "select 'a:foo' as s",
+    ):
+        normalized = validate_readonly(sql, dialect="postgres", max_rows=10)
+        assert "SELECT" in normalized.upper()
+
+
+def test_query_uses_no_parameters_execution_option():
+    """no_parameters=True 让空参数集合不传给 DBAPI，避免 % 被当占位符。"""
+    from unittest.mock import MagicMock
+
+    source = SqlAlchemySource("sqlite://", max_rows=10, timeout_seconds=5)
+    source.dialect = "postgres"
+    source.schema = None
+
+    result = MagicMock()
+    result.keys.return_value = ["x"]
+    result.fetchmany.return_value = [(1,)]
+
+    conn = MagicMock()
+    conn.exec_driver_sql.side_effect = [None, None, result]
+
+    engine = MagicMock()
+    engine.begin.return_value.__enter__.return_value = conn
+    source._engine = engine
+
+    out = source.query("select 1 as x", 10)
+
+    assert out.rows == [[1]]
+    select_call = conn.exec_driver_sql.call_args_list[-1]
+    assert select_call.kwargs["execution_options"] == {"no_parameters": True}
+
+
+def test_postgres_percent_and_colon_literals_execute():
+    """真实 PostgreSQL 上验证 LIKE %、JSON、:name 字面量、注释、取模。"""
+    from erpflow.config import DATA_DB_SCHEMA, DATA_DB_URL
+
+    try:
+        source = SqlAlchemySource(
+            DATA_DB_URL, schema=DATA_DB_SCHEMA, max_rows=10, timeout_seconds=5
+        )
+        source.list_tables()
+    except Exception as exc:  # pragma: no cover - 取决于本机是否有 PostgreSQL
+        pytest.skip(f"PostgreSQL unavailable: {exc}")
+
+    cases = {
+        "select '后制动片' like '%制动%' as m": True,
+        "select '{\"a\":1}' as raw": '{"a":1}',
+        "select ':name' as s": ":name",
+        "select 5 % 2 as m": 1,
+        "select '50%' as s": "50%",
+        "select 1 as x -- :name 50%": 1,
+    }
+    try:
+        for sql, expected in cases.items():
+            result = source.query(sql, 10)
+            assert result.rows[0][0] == expected, (sql, result.rows)
+    finally:
+        source.close()
+
+
+def test_sql_errors_expose_code_and_retryable():
+    from erpflow.data.types import SqlExecutionError
+
+    validation = SqlValidationError(
+        "bad", code="BIND_PARAM_UNSUPPORTED", retryable=False
+    )
+    assert validation.to_dict() == {
+        "code": "BIND_PARAM_UNSUPPORTED",
+        "retryable": False,
+        "message": "bad",
+    }
+    execution = SqlExecutionError("boom")
+    assert execution.code == "SQL_EXECUTION"
+    assert execution.retryable is True
+
+
+def test_run_readonly_sql_returns_structured_validation_error():
+    """工具结果给 code/retryable，不在 prompt 里解释“要不要重试”。"""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from erpflow.tools.data_tools import build_data_tools
+
+    class _RejectingSource:
+        def query(self, sql, max_rows=None):
+            raise SqlValidationError(
+                "no bind params", code="BIND_PARAM_UNSUPPORTED", retryable=False
+            )
+
+    tools = {
+        tool.name: tool
+        for tool in build_data_tools(_RejectingSource(), SimpleNamespace())
+    }
+    raw = asyncio.run(
+        tools["run_readonly_sql"].ainvoke({"sql": "select :bad", "max_rows": 10})
+    )
+    payload = json.loads(raw)
+    assert payload["error"] == {
+        "code": "BIND_PARAM_UNSUPPORTED",
+        "retryable": False,
+        "message": "no bind params",
+    }

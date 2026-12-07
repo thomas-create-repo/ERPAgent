@@ -148,7 +148,15 @@ class SqlAlchemySource:
         try:
             with self._engine.begin() as conn:
                 self._configure_readonly(conn)
-                result = conn.exec_driver_sql(normalized)
+                # no_parameters=True：参数集合为空时直接 cursor.execute(statement)，
+                # 不把空参数传给 DBAPI。psycopg2 只在“有参数”时才把 % 当占位符，
+                # 因此 LIKE '%...%'、JSON、字符串/注释里的冒号都不会被误解析。
+                # 不要改回裸 exec_driver_sql（会触发 immutabledict is not a sequence），
+                # 也不要用 text()（会把 :name 解析成绑定参数）。
+                result = conn.exec_driver_sql(
+                    normalized,
+                    execution_options={"no_parameters": True},
+                )
                 columns = list(result.keys())
                 fetched = result.fetchmany(limit + 1)
         except Exception as exc:

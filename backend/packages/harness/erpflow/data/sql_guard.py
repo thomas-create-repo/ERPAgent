@@ -114,6 +114,17 @@ def validate_readonly(sql: str, dialect: str = "postgres", max_rows: int = 50) -
         if node_name in _FORBIDDEN_NODE_NAMES:
             raise SqlValidationError(f"不允许的 SQL 结构: {node_name}")
 
+        # DataAgent 只执行自包含 SQL，不接受绑定参数。:name / %(name)s 在
+        # PostgreSQL 里本来就不是合法占位符，提前拒绝比让 DBAPI 报
+        # “tuple/dict is not a sequence”更明确，也避免模型反复改写重试。
+        if isinstance(node, (exp.Placeholder, exp.Parameter)):
+            raise SqlValidationError(
+                "SQL 不能包含 :name / %(name)s / $1 绑定参数；"
+                "请使用字面量，例如 LIKE '%后制动片%'",
+                code="BIND_PARAM_UNSUPPORTED",
+                retryable=False,
+            )
+
         if isinstance(node, exp.Anonymous):
             function_name = (node.name or "").strip().lower()
             if function_name in _DANGEROUS_FUNCTIONS:

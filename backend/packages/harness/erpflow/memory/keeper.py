@@ -47,8 +47,10 @@ STABLE_PREFERENCE_KEYS = (
 )
 
 _PREFERENCE_LABELS = {
-    "preferred_chart_type": "图表类型偏好",
-    "preferred_output": "输出格式偏好",
+    # 偏好只影响“怎么呈现”，不是“要不要呈现”。标签里写清楚，避免模型
+    # 把“喜欢图表”读成“每轮主动画图”。
+    "preferred_chart_type": "图表类型偏好（仅样式；不表示本轮要画图）",
+    "preferred_output": "输出格式偏好（仅样式；不表示本轮要出文件）",
     "preferred_currency": "计价货币偏好",
     "preferred_language": "回复语言偏好",
 }

@@ -1,7 +1,7 @@
 """DataAgent 工具：只读 schema 查询与 SQL 执行。
 
-这些工具只提供给 ``sql-analyst`` 子 Agent，不注册到主 Agent，避免主 Agent
-上下文被 SQL 工具污染。
+这些工具提供给 ``sql-analyst`` / ``report-writer`` 子 Agent，不注册到主
+Agent，避免主 Agent 上下文被 SQL 工具污染。
 """
 from __future__ import annotations
 
@@ -108,13 +108,22 @@ def build_data_tools(
         """
         try:
             result = await asyncio.to_thread(source.query, sql, max_rows)
-        except SqlValidationError as exc:
-            return _dumps({"error": f"SQL 校验失败: {exc}", "sql": sql})
-        except SqlExecutionError as exc:
-            return _dumps({"error": f"SQL 执行失败: {exc}", "sql": sql})
+        except (SqlValidationError, SqlExecutionError) as exc:
+            # 结构化错误：code/retryable 直接给模型和调用方，不用在 prompt 里
+            # 追加“不要重试”之类的说明。
+            return _dumps({"error": exc.to_dict(), "sql": sql})
         except Exception as exc:
             agent_logger.warning(f"run_readonly_sql failed: {exc}")
-            return _dumps({"error": f"SQL 执行异常: {exc}", "sql": sql})
+            return _dumps(
+                {
+                    "error": {
+                        "code": "SQL_EXECUTION",
+                        "retryable": False,
+                        "message": str(exc),
+                    },
+                    "sql": sql,
+                }
+            )
         return _dumps(result.to_dict())
 
     @tool

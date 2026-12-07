@@ -299,8 +299,8 @@ LLM prompt 要点（改编自 waku `SUMMARIZER_PROMPT`）：
 backend/packages/harness/erpflow/prompts/
 ├── agent/
 │   ├── main.toml              # 主 Agent system prompt
-│   ├── memory_usage.toml      # 记忆使用规范
-│   └── AGENTS.md              # deepagents 操作手册
+│   ├── tooling.toml           # 工具/委派手册（原 AGENTS.md，不再走 deepagents memory）
+│   └── memory_usage.toml      # 记忆使用规范
 ├── memory/
 │   ├── gate.toml              # 检索门控
 │   ├── consolidation.toml     # 批量整合 + artifact 正则

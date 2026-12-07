@@ -51,12 +51,45 @@ class TableDescription:
 
 
 class DataError(RuntimeError):
-    """DataAgent 的统一异常基类。"""
+    """DataAgent 的统一异常基类。
+
+    ``code`` / ``retryable`` 会原样进入工具结果，模型和调用方不需要再解析
+    自然语言错误信息，也不需要靠提示词判断“该不该重试”。
+    """
+
+    code: str = "DATA_ERROR"
+    retryable: bool = False
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        retryable: bool | None = None,
+    ) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
+        if retryable is not None:
+            self.retryable = retryable
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "retryable": self.retryable,
+            "message": str(self),
+        }
 
 
 class SqlValidationError(DataError):
     """SQL 未通过只读/单语句校验。"""
 
+    code = "SQL_VALIDATION"
+    retryable = False
+
 
 class SqlExecutionError(DataError):
     """SQL 执行失败（连接、权限、语法、超时等）。"""
+
+    code = "SQL_EXECUTION"
+    retryable = True

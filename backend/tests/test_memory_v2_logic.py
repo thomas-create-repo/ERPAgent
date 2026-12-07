@@ -160,14 +160,40 @@ class _ProseLLM:
 
 
 def test_gate_fails_open_on_error_or_non_json():
-    ok, query, reason = should_retrieve("上次那家供应商怎么样", llm=_BrokenLLM())
+    # mode="on" 显式测模型门控的 fail-open 行为；auto 模式会先用规则命中
+    # “上次”这类强回忆线索，不走模型。
+    ok, query, reason = should_retrieve(
+        "上次那家供应商怎么样", llm=_BrokenLLM(), mode="on"
+    )
     assert ok is True
     assert query == "上次那家供应商怎么样"
     assert "failing open" in reason
 
-    ok, query, reason = should_retrieve("上次那家供应商怎么样", llm=_ProseLLM())
+    ok, query, reason = should_retrieve(
+        "上次那家供应商怎么样", llm=_ProseLLM(), mode="on"
+    )
     assert ok is True
     assert "failing open" in reason
+
+
+def test_gate_auto_mode_skips_llm_for_clear_cases():
+    """auto 模式：强回忆线索/寒暄/独立请求都由规则判定，不调模型。"""
+    class _NoCallLLM:
+        def invoke(self, prompt):
+            raise AssertionError("rule-decided turns must not call the gate model")
+
+    ok, query, reason = should_retrieve("上次那家供应商怎么样", llm=_NoCallLLM())
+    assert ok is True and reason == "recall cue"
+    assert query == "上次那家供应商怎么样"
+
+    ok, _, reason = should_retrieve("你好", llm=_NoCallLLM())
+    assert ok is False and reason == "smalltalk"
+
+    ok, _, reason = should_retrieve("查询低于预警的零件", llm=_NoCallLLM())
+    assert ok is False and reason == "standalone request"
+
+    ok, _, _ = should_retrieve("今年每月采购金额趋势", llm=_NoCallLLM())
+    assert ok is False
 
 
 def test_gate_parses_a_skip_decision():
@@ -177,7 +203,9 @@ def test_gate_parses_a_skip_decision():
                 content='{"retrieve": false, "query": "", "reason": "smalltalk"}'
             )
 
-    ok, query, reason = should_retrieve("今天几号", llm=_LLM())
+    # mode="on" 测模型 JSON 解析路径；auto 模式里“今天几号”会被规则直接判为
+    # self-contained question，不会走到模型。
+    ok, query, reason = should_retrieve("今天几号", llm=_LLM(), mode="on")
     assert ok is False
     assert query == "今天几号"
     assert reason == "smalltalk"

@@ -11,6 +11,7 @@ from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, LocalShellBackend, StoreBackend
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
+    TodoListMiddleware,
     ToolCallLimitMiddleware,
 )
 
@@ -27,7 +28,7 @@ from ..config import (
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
 from ..memory.repository import get_memory_store
-from ..prompts import get_prompt, prompts_dir
+from ..prompts import get_prompt
 from ..schema import ProcurementContext
 from .bootstrap import bootstrap_sandbox
 
@@ -54,6 +55,29 @@ _MAIN_TOOL_ALLOWLIST = frozenset(
     }
 )
 _SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
+
+# 子 Agent 的运行上限：主 Agent 的 ToolCallLimit / ModelCallLimit 不会自动
+# 传进子 Agent，一次 SQL 错误曾在 sql-analyst 内部放大成 96 次工具调用。
+# exit_behavior="end" 是关键：默认的 "continue" 只拦工具，模型还会继续。
+_SUBAGENT_LIMITS = {
+    "sql-analyst": (8, 10),
+    "report-writer": (12, 16),
+}
+
+
+def _apply_subagent_limits(spec):
+    """给已知子 Agent 加硬上限，返回是否应用。"""
+    limits = _SUBAGENT_LIMITS.get(str(spec.get("name") or ""))
+    if limits is None:
+        return False
+    tool_limit, model_limit = limits
+    spec.setdefault("middleware", []).extend(
+        [
+            ToolCallLimitMiddleware(run_limit=tool_limit, exit_behavior="end"),
+            ModelCallLimitMiddleware(run_limit=model_limit, exit_behavior="end"),
+        ]
+    )
+    return True
 
 
 def _select_main_tools(tools):
@@ -253,6 +277,7 @@ def create_main_agent(
     subagents = resolve_subagent_tools(subagent_configs, subagent_tools)
 
     # sql-analyst 保持单一职责：不挂 skill 目录，只注入语义层上下文；
+    # report-writer 需要数据上下文 + 技能，但同样不挂渐进披露目录；
     # 其他子 Agent 继续使用渐进式 Skills。
     skill_subagents = []
     for spec in subagents:
@@ -262,6 +287,15 @@ def create_main_agent(
                 spec.setdefault("middleware", []).append(
                     SqlContextMiddleware(data_catalog, data_retriever)
                 )
+            _apply_subagent_limits(spec)
+        elif spec["name"] == "report-writer":
+            _apply_subagent_limits(spec)
+            # 长文写作需要完整模型；数据上下文与 sql-analyst 共用。
+            if data_catalog is not None and SqlContextMiddleware is not None:
+                spec.setdefault("middleware", []).append(
+                    SqlContextMiddleware(data_catalog, data_retriever)
+                )
+            skill_subagents.append(spec)
         else:
             skill_subagents.append(spec)
     attach_to_subagents(skill_subagents, skill_catalog, skill_read_tools)
@@ -363,7 +397,11 @@ def create_main_agent(
             check_interval=SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
         ),                                                            # 1. 沙箱健康检查 + 重建
         ArtifactFlushMiddleware(user_id=user_context.user_id),        # 1.5 每轮结束补传 outputs
-        HarnessPhaseMiddleware(),                                     # 2. 阶段状态机（不审查）
+        # deepagents 只在匹配到 harness profile 时才装 TodoListMiddleware；
+        # 本项目用自定义 DeepSeek 模型，不装的话主提示词里的 write_todos
+        # 并不存在，HarnessPhaseMiddleware 的 plan/phase 也永远拿不到 todos。
+        TodoListMiddleware(),                                         # 2. write_todos（前端 plan 依赖）
+        HarnessPhaseMiddleware(),                                     # 2.5 阶段状态机（不审查）
         OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
         *memory_before,
         ProgressiveSkillsMiddleware(skill_catalog),
@@ -389,8 +427,11 @@ def create_main_agent(
         ("warm_memory", WARM_MEMORY_SLOT),
     ):
         system_prompt = system_prompt.replace("{" + _key + "}", str(_val))
+    # 工具/委派手册：原来是 deepagents ``memory=[AGENTS.md]``，会额外注入
+    # ~5.1k 字符的英文记忆指南，并与项目三层记忆争夺“怎么写记忆”的解释权。
+    system_prompt += "\n" + get_prompt("agent/tooling")
     if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
-        system_prompt += get_prompt("agent/memory_usage")
+        system_prompt += "\n" + get_prompt("agent/memory_usage")
     # 注入子Agent委派上下文协议
     if delegation_prompt:
         system_prompt += delegation_prompt
@@ -409,7 +450,6 @@ def create_main_agent(
         middleware=middlewares,
         subagents=subagents if subagents else None,
         skills=None,
-        memory=[str(prompts_dir() / "agent" / "AGENTS.md")],
         backend=composite_backend,
         interrupt_on=INTERRUPT_ON_TOOLS,
         checkpointer=checkpointer,

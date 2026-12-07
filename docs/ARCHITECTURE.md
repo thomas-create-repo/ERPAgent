@@ -35,10 +35,13 @@ ERP 后端 (:8081)
 |---|---|---|
 | 0 | RuntimeBindingMiddleware | 绑定 run 级 user / store / memory_store / sandbox |
 | 1 | SandboxHealthMiddleware | 沙箱健康检查 + 自动重连 |
-| 2 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
+| 1.5 | ArtifactFlushMiddleware | 轮末扫描 outputs 并补传 RustFS |
+| 2 | TodoListMiddleware | `write_todos`（deepagents 默认不装，前端 plan 依赖它） |
+| 2.5 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
 | 3 | MemoryRetrievalMiddleware | pinned 画像 + retrieval gate + 预算注入（≤ MEMORY_INJECTION_TOKENS） |
 | 3.5 | OrderIntakeMiddleware | 订单意图路由 + 缺字段确定性中断 |
-| 4 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
+| 4 | ProgressiveSkillsMiddleware | 技能目录注入（**turn 级缓存**，不再每次模型调用重扫） |
+| 4.5 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
 | 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
 | 6 | ToolsSummarizationMiddleware | 工具调用摘要 |
 | 7 | MemoryJournalMiddleware | 轮末写 journal + 规则偏好（无 LLM） |
@@ -46,21 +49,31 @@ ERP 后端 (:8081)
 | 9 | ModelCallLimitMiddleware | 模型调用次数限制 |
 | 10 | ToolCallLimitMiddleware | 工具调用次数限制 |
 
+`MEMORY_RETRIEVAL_GATE` 三档：`on`（每轮问小模型）/ `auto`（规则优先，规则判不出才问）/
+`off`（从不检索）。`auto`/`off` 丢的只是相关事实/情节，pinned 画像与偏好始终注入。
+
 记忆整合不在请求路径上：`memory/worker.py` 的 `MemoryWorker` 轮询
 `memory_journal`（PostgreSQL `FOR UPDATE SKIP LOCKED`），每 N 轮或空闲时
 调用 `memory/consolidation.py`，再由 `MemoryKeeper` 双时态落库。
 
 ## 4. 工具与 DataAgent
 
-- **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，按需）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、记忆工具、技能读取、bing_search
+- **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，**仅用户本轮明确要求时**）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、记忆工具、技能读取、bing_search
 - **23 个 ERP 工具**（MCP，默认进程内）：只给子 Agent，不注册到主 Agent
   - `procurement-order`：订单创建/修改/状态 + 零件/供应商查询
   - `sql-analyst`：只读数据工具
+  - `report-writer`：多步调研 + 长文写作，只读（不写订单、不画图）
+- **产物自导出**：`generate_chart` / `generate_document` 在 outputs 已挂载时直接上传 RustFS
+  并返回 http 地址，不再要求模型再调一次 `download_sandbox_file`
 - **DataAgent**：
   - `data/source.py`：`SqlSource` 协议 + SQLAlchemy 实现（当前 PostgreSQL，可换 MySQL）
   - `data/semantic/erp.yaml`：表、字段、join、指标口径、状态枚举、few-shot 示例
   - `tools/data_tools.py`：`list_tables / describe_table / run_readonly_sql / search_schema / search_sql_examples`
-  - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制
+  - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制；
+    执行时用 `no_parameters=True`（避免 `%` 被 DBAPI 当占位符），并拒绝
+    `:name` / `%(name)s` / `$1` 绑定参数（DataAgent 只执行自包含 SQL）
+  - `sql-analyst` / `report-writer` 子 Agent 带 `ToolCallLimit` + `ModelCallLimit`
+    硬上限，`exit_behavior="end"`；主 Agent 的 limit 不会自动传进子 Agent
   - Qdrant（可选）：只做 schema/示例检索，不参与 SQL 执行
   - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；
     本地 PyTorch 模型（如 `backend/embedding/bge-large`）用 `sentence_transformers`

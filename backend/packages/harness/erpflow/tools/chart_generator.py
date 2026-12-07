@@ -17,6 +17,21 @@ from ..backends.sandbox_holder import get_sandbox
 from ..config import SANDBOX_OUTPUTS_DIR, SANDBOX_WORK_DIR
 from ..log_utils import agent_logger
 
+
+def _try_export(sandbox_path: str) -> str | None:
+    """把 outputs 里刚生成的图表直接导出为可访问地址。
+
+    延迟导入避免不同模块间的循环依赖；失败时只记日志，调用方回退到
+    “让模型再调一次 download_sandbox_file”的两步流程。
+    """
+    try:
+        from .download_sandbox_file import _try_user_data_artifact
+
+        return _try_user_data_artifact(sandbox_path)
+    except Exception as exc:  # pragma: no cover - 依赖运行环境
+        agent_logger.warning(f"Chart self-export failed: {exc}")
+        return None
+
 CHART_TYPES = [
     "bar", "horizontal_bar", "stacked_bar", "grouped_bar",
     "line", "multi_line", "area", "stacked_area",
@@ -228,30 +243,29 @@ def generate_chart(
     y_field: str = "value",
     series_field: str = "",
 ) -> str:
-    """在沙箱中生成数据可视化图表（支持26种类型）。
+    """在沙箱中渲染图表，成功时直接返回可内嵌的 Markdown 图片地址。
 
-    图表在 Docker 沙箱中安全生成，不会写入宿主机文件系统。
-    如需下载到本地，请调用 download_sandbox_file 工具。
+    **仅在用户本轮明确要求图表时调用**（如“画个图 / 生成图表 / 出个柱状图 /
+    可视化”）。像“趋势 / 分析 / 统计 / 占比 / 对比”这类词只表示要数据，
+    应该只返回表格和结论，不要主动画图。
 
     Args:
-        chart_type: 图表类型。支持: bar(柱状图), horizontal_bar(横向柱状图),
-            stacked_bar(堆叠柱状图), grouped_bar(分组柱状图),
-            line(折线图), multi_line(多折线), area(面积图), stacked_area(堆叠面积图),
-            pie(饼图), donut(环形图), scatter(散点图), bubble(气泡图),
-            histogram(直方图), box_plot(箱线图), violin(小提琴图),
-            heatmap(热力图), treemap(矩形树图), radar(雷达图), polar(极坐标图),
-            waterfall(瀑布图), funnel(漏斗图), gauge(仪表盘),
-            candlestick(K线图), ohlc(OHLC图), sankey(桑基图), kpi_card(KPI卡片)
-        data: 数据JSON字符串。格式: [{"label":"名称","value":数值}, ...]
-            分组图: [{"supplier":"A","price":25,"part":"火花塞"}, ...]
-            散点图: [{"x":10,"y":20}, ...]
+        chart_type: 图表类型。常用：bar, horizontal_bar, grouped_bar,
+            stacked_bar, line, multi_line, area, stacked_area, pie, donut,
+            scatter, bubble, histogram, box_plot, violin, heatmap, treemap,
+            radar, polar, waterfall, funnel, gauge, kpi_card, candlestick,
+            ohlc, sankey。完整参数与场景映射见技能资源
+            `read_skill_resource(skill_id="builtin/procurement/procurement-analysis/SKILL.md", path="../../chart_params.md")`。
+        data: 数据 JSON 字符串，列表格式。例如 [{"label":"1月","value":120}]；
+            分组图 [{"supplier":"A","price":25,"part":"火花塞"}]；
+            散点图 [{"x":10,"y":20}]。
         title: 图表标题
-        x_field: X轴/分类字段名（默认"label"）
-        y_field: Y轴/数值字段名（默认"value"）
-        series_field: 系列/分组字段名（分组图/多线图时使用，如"supplier"）
+        x_field: X 轴 / 分类字段名（默认 label）
+        y_field: Y 轴 / 数值字段名（默认 value）
+        series_field: 系列 / 分组字段名（分组图、多线图使用）
 
     Returns:
-        图表沙箱路径，或错误信息
+        成功时包含 ![](http地址)，可直接放进回复；失败时返回错误信息。
     """
     if chart_type not in CHART_TYPES:
         return f"不支持的图表类型: {chart_type}。支持: {', '.join(CHART_TYPES[:10])}... 共{len(CHART_TYPES)}种"
@@ -322,19 +336,27 @@ def generate_chart(
                 agent_logger.info(
                     f"Chart generated in sandbox: {output_path} ({file_size} bytes)"
                 )
-                return (
-                    f"✅ 图表已在沙箱中生成!\n"
+                header = (
+                    f"✅ 图表已生成\n"
                     f"标题: {title}\n"
                     f"类型: {chart_type}\n"
                     f"数据点: {len(data_list)}\n"
                     f"文件大小: {file_size / 1024:.1f} KB\n"
-                    f"沙箱内部路径: {output_path}\n"
-                    f"\n"
-                    f"下一步：调用 download_sandbox_file 工具，传入上面的沙箱路径把图片导出；"
-                    f"导出后会拿到可访问的 http 图片地址，再在面向用户的回复中用 "
-                    f"![{title}](http地址) 直接内嵌显示。\n"
-                    f"注意：沙箱内部路径 {output_path} 用户无法访问，"
-                    f"严禁把它直接写进给用户的回复。"
+                )
+                # outputs 已 bind mount 时直接上传并返回图片地址，
+                # 省掉模型再调一次 download_sandbox_file 的往返。
+                exported = _try_export(output_path)
+                if exported:
+                    return header + "\n" + exported
+                return (
+                    header
+                    + f"沙箱内部路径: {output_path}\n"
+                    + "\n"
+                    + "下一步：调用 download_sandbox_file 工具，传入上面的沙箱路径把图片导出；"
+                    + "导出后会拿到可访问的 http 图片地址，再在面向用户的回复中用 "
+                    + f"![{title}](http地址) 直接内嵌显示。\n"
+                    + f"注意：沙箱内部路径 {output_path} 用户无法访问，"
+                    + "严禁把它直接写进给用户的回复。"
                 )
             else:
                 return f"图表生成后文件未找到: {output_path}"
