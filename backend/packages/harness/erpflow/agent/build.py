@@ -29,6 +29,7 @@ from ..config import (
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
 from ..memory.injection import MEMORY_SLOT
+from ..memory.preferences import PREFERENCES_SLOT
 from ..memory.repository import get_memory_repository
 from ..prompts import get_prompt
 from ..schema import ProcurementContext
@@ -53,6 +54,8 @@ _MAIN_TOOL_ALLOWLIST = frozenset(
         "read_memory",
         "remember",
         "manage_memory",
+        "set_preference",
+        "manage_preference",
     }
 )
 _SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
@@ -223,8 +226,20 @@ def create_main_agent(
         else None
     )
     if memory_repo is not None:
-        from ..memory.tools import manage_memory, read_memory, remember
-        custom_tools.extend([read_memory, remember, manage_memory])
+        from ..memory.tools import (
+            manage_memory,
+            manage_preference,
+            read_memory,
+            remember,
+            set_preference,
+        )
+        custom_tools.extend([
+            read_memory,
+            remember,
+            manage_memory,
+            set_preference,
+            manage_preference,
+        ])
         all_tools = mcp_tools + custom_tools
 
     # ===== 3.5 DataAgent 只读工具（只给 sql-analyst） =====
@@ -420,6 +435,9 @@ def create_main_agent(
     system_prompt = get_prompt("agent/main")
     system_prompt = system_prompt.replace(
         MEMORY_SLOT, MEMORY_SLOT if memory_repo is not None else ""
+    )
+    system_prompt = system_prompt.replace(
+        PREFERENCES_SLOT, PREFERENCES_SLOT if memory_repo is not None else ""
     )
     # 工具/委派手册：原来是 deepagents ``memory=[AGENTS.md]``，会额外注入
     # ~5.1k 字符的英文指南。

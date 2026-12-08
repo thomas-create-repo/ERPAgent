@@ -31,7 +31,7 @@ context_protocol:
       description: 主 Agent 已确认的结论或用户补充信息
       required: false
     - field: output_format
-      description: 期望格式（markdown/html/csv/pdf）与篇幅
+      description: 期望格式（markdown/html/csv/pdf）与篇幅；报告任务必须从本轮要求或用户 report 偏好中取
       required: false
 
 # System prompt lives in prompts/subagents/report-writer.toml

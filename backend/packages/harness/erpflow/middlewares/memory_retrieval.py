@@ -16,6 +16,7 @@ from langchain_core.messages import SystemMessage
 from ..log_utils import middleware_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG, MemoryConfig
 from ..memory.injection import MEMORY_SLOT, build_block
+from ..memory.preferences import PREFERENCES_SLOT, build_preferences_block
 from ..memory.repository import MemoryRepository
 from ..run_config import current_thread_id
 
@@ -73,18 +74,32 @@ class MemoryRetrievalMiddleware(AgentMiddleware):
         message = _last_human_text(request.messages)
         block = self._block_for(message) if self._repo is not None else ""
         injected = block or "（本轮无相关记忆）"
+        preferences = (
+            build_preferences_block(self._repo, self._user_id)
+            if self._repo is not None
+            else ""
+        )
 
         message_obj = request.system_message
         blocks = list(message_obj.content_blocks) if message_obj else []
-        found = False
+        found_memory = False
+        found_preferences = False
         for index, item in enumerate(blocks):
-            if item.get("type") == "text" and MEMORY_SLOT in item.get("text", ""):
-                blocks[index] = {
-                    **item,
-                    "text": item["text"].replace(MEMORY_SLOT, injected),
-                }
-                found = True
-        if not found:
+            if item.get("type") != "text":
+                continue
+            text = item.get("text", "")
+            if PREFERENCES_SLOT in text:
+                text = text.replace(PREFERENCES_SLOT, preferences or "（无）")
+                blocks[index] = {**item, "text": text}
+                found_preferences = True
+            if MEMORY_SLOT in text:
+                text = text.replace(MEMORY_SLOT, injected)
+                blocks[index] = {**item, "text": text}
+                found_memory = True
+
+        if not found_preferences and preferences:
+            blocks.append({"type": "text", "text": "\n" + preferences})
+        if not found_memory:
             blocks.append(
                 {"type": "text", "text": "\n跨会话记忆（参考，可能过时）：\n" + injected}
             )

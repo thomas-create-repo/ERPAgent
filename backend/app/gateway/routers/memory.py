@@ -140,3 +140,91 @@ def delete_episode(episode_id: int, user_id: str = Query(default="default_user")
     if not _repo().delete_episode(user_id, episode_id):
         raise HTTPException(status_code=404, detail="经历不存在")
     return {"success": True}
+
+class PreferenceIn(BaseModel):
+    user_id: str = "default_user"
+    scope: str = "general"
+    key: str
+    value: str
+
+
+class PreferenceUpdateIn(BaseModel):
+    user_id: str = "default_user"
+    scope: str | None = None
+    key: str | None = None
+    value: str | None = None
+
+
+class PreferenceOut(BaseModel):
+    id: int
+    scope: str
+    key: str
+    value: str
+    source: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+def _preference(row: dict) -> PreferenceOut:
+    return PreferenceOut(
+        id=int(row["id"]),
+        scope=str(row.get("scope") or "general"),
+        key=str(row.get("key") or ""),
+        value=str(row.get("value") or ""),
+        source=str(row.get("source") or ""),
+        created_at=_stamp(row.get("created_at")),
+        updated_at=_stamp(row.get("updated_at")),
+    )
+
+
+@router.get("/preferences", response_model=list[PreferenceOut])
+def list_preferences(
+    user_id: str = Query(default="default_user"),
+    scope: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    return [_preference(row) for row in _repo().list_preferences(user_id, scope, limit)]
+
+
+@router.post("/preferences", response_model=PreferenceOut)
+def set_preference(body: PreferenceIn):
+    repo = _repo()
+    preference_id = repo.set_preference(
+        body.user_id, body.scope, body.key, body.value, source="user"
+    )
+    if preference_id is None:
+        raise HTTPException(status_code=400, detail="偏好需要 scope/key/value")
+    rows = [
+        row for row in repo.list_preferences(body.user_id, limit=500)
+        if int(row["id"]) == preference_id
+    ]
+    if not rows:
+        raise HTTPException(status_code=500, detail="写入后读取失败")
+    return _preference(rows[0])
+
+
+@router.patch("/preferences/{preference_id}", response_model=PreferenceOut)
+def update_preference(preference_id: int, body: PreferenceUpdateIn):
+    repo = _repo()
+    if not repo.update_preference(
+        body.user_id,
+        preference_id,
+        scope=body.scope,
+        key=body.key,
+        value=body.value,
+    ):
+        raise HTTPException(status_code=404, detail="偏好不存在或无字段可更新")
+    rows = [
+        row for row in repo.list_preferences(body.user_id, limit=500)
+        if int(row["id"]) == preference_id
+    ]
+    if not rows:
+        raise HTTPException(status_code=404, detail="偏好不存在")
+    return _preference(rows[0])
+
+
+@router.delete("/preferences/{preference_id}")
+def delete_preference(preference_id: int, user_id: str = Query(default="default_user")):
+    if not _repo().delete_preference(user_id, preference_id):
+        raise HTTPException(status_code=404, detail="偏好不存在")
+    return {"success": True}

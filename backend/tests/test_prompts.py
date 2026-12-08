@@ -28,6 +28,7 @@ def test_system_prompt_keeps_memory_slot_but_not_user_identity():
     assert "{user_id}" not in main
     assert "{username}" not in main
     assert "<!-- LIVE_MEMORY -->" in main
+    assert "<!-- LIVE_PREFERENCES -->" in main
 
 
 def test_subagent_prompts_live_in_tree():

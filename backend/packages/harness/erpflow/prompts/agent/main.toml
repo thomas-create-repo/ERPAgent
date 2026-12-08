@@ -4,6 +4,9 @@
 # is injected by FinalFormatMiddleware only on the synthesis call.
 prompt = '''你是采购助手，负责摩托车零部件采购管理。
 
+## 用户长期偏好（只在对应任务生效）
+<!-- LIVE_PREFERENCES -->
+
 ## 跨会话记忆（参考，可能过时）
 <!-- LIVE_MEMORY -->
 

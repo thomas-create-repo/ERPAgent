@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from datetime import date
 
-import pytest
-
 from erpflow.memory import consolidation, injection
 from erpflow.memory.config import MemoryConfig
 from erpflow.memory.gate import should_retrieve
@@ -64,6 +62,7 @@ class _FakeRepo:
              "user_text": "华胜在宁波北仑", "assistant_text": "收到", "tool_notes": ""}
         ]
         self.marked = []
+        self.preferences = []
 
     def list_facts(self, user_id, limit=20):
         return self.facts[-limit:]
@@ -81,6 +80,12 @@ class _FakeRepo:
     def add_episode(self, user_id, summary, *, happened_at=None):
         self.episodes.append({"summary": summary, "happened_at": date(2026, 12, 7)})
         return len(self.episodes)
+
+    def list_preferences(self, user_id, scope=None, limit=50):
+        rows = self.preferences
+        if scope:
+            rows = [row for row in rows if row["scope"] == scope]
+        return rows[:limit]
 
     def claim_turns(self, user_id, worker_id, limit):
         return self.rows
@@ -140,16 +145,23 @@ def test_retrieval_middleware_replaces_slot():
 
     repo = _FakeRepo()
     repo.facts = [{"id": 1, "subject": "华胜机械", "content": "位于宁波北仑"}]
+    repo.preferences = [
+        {"id": 1, "scope": "report", "key": "output_format", "value": "html"}
+    ]
     middleware = MemoryRetrievalMiddleware(repo, "u1", MemoryConfig(gate_mode="always"))
 
     request = type("Req", (), {})()
     request.messages = [HumanMessage(content="华胜在哪")]
-    request.system_message = SystemMessage(content="前文\n<!-- LIVE_MEMORY -->\n后文")
+    request.system_message = SystemMessage(
+        content="前文\n<!-- LIVE_PREFERENCES -->\n中间\n<!-- LIVE_MEMORY -->\n后文"
+    )
     request.override = lambda **kw: type("Out", (), kw)()
     out = middleware._refresh(request)
     text = "".join(b.get("text", "") for b in out.system_message.content_blocks)
     assert "华胜机械" in text
+    assert "output_format = html" in text
     assert "<!-- LIVE_MEMORY -->" not in text
+    assert "<!-- LIVE_PREFERENCES -->" not in text
 
 
 def test_journal_middleware_appends_turn(monkeypatch):
@@ -175,3 +187,20 @@ def test_journal_middleware_appends_turn(monkeypatch):
     assert seen["args"][1] == "thread-1"
     assert seen["args"][3] == "华胜在哪"
     assert seen["args"][4] == "在宁波"
+
+
+def test_preferences_block_is_scoped():
+    from erpflow.memory.preferences import build_preferences_block
+
+    repo = _FakeRepo()
+    repo.preferences = [
+        {"id": 1, "scope": "report", "key": "output_format", "value": "html"},
+        {"id": 2, "scope": "chart", "key": "data_labels", "value": "inline"},
+    ]
+    report = build_preferences_block(repo, "u1", scopes=("report",))
+    assert "output_format = html" in report
+    assert "data_labels" not in report
+
+    all_prefs = build_preferences_block(repo, "u1")
+    assert "output_format = html" in all_prefs
+    assert "data_labels = inline" in all_prefs

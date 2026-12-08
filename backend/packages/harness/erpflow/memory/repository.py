@@ -77,6 +77,20 @@ def _ddl(schema: str) -> list[str]:
         CREATE INDEX IF NOT EXISTS idx_mem_turns_pending
         ON {schema}.{_TURN} (user_id, consolidated, id)
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS {schema}.preferences (
+            id          BIGSERIAL PRIMARY KEY,
+            user_id     TEXT NOT NULL,
+            scope       TEXT NOT NULL DEFAULT 'general',
+            key         TEXT NOT NULL,
+            value       TEXT NOT NULL,
+            source      TEXT NOT NULL DEFAULT 'user',
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (user_id, scope, key)
+        )
+        """,
+        f"CREATE INDEX IF NOT EXISTS idx_mem_prefs_user ON {schema}.preferences (user_id, scope)",
     ]
 
 
@@ -478,6 +492,126 @@ class MemoryRepository:
         except Exception:
             pass
 
+    # ------------------------------------------------------------ preferences
+
+    def set_preference(
+        self,
+        user_id: str,
+        scope: str,
+        key: str,
+        value: str,
+        *,
+        source: str = "user",
+    ) -> int | None:
+        scope = (scope or "general").strip().lower() or "general"
+        key = (key or "").strip().lower()
+        value = " ".join((value or "").split())
+        if not key or not value:
+            return None
+        try:
+            with self._conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    INSERT INTO {self._schema}.preferences (user_id, scope, key, value, source)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (user_id, scope, key) DO UPDATE
+                    SET value = EXCLUDED.value,
+                        source = EXCLUDED.source,
+                        updated_at = now()
+                    RETURNING id
+                    """,
+                    (user_id, scope, key, value, source),
+                )
+                row = cur.fetchone()
+                return int(row["id"]) if row else None
+        except Exception as exc:
+            web_logger.warning(f"Memory set_preference failed: {exc}")
+            return None
+
+    def list_preferences(
+        self, user_id: str, scope: str | None = None, limit: int = 50
+    ) -> list[dict]:
+        try:
+            with self._conn() as conn, conn.cursor() as cur:
+                if scope:
+                    cur.execute(
+                        f"SELECT id, user_id, scope, key, value, source, created_at, updated_at "
+                        f"FROM {self._schema}.preferences WHERE user_id = %s AND scope = %s "
+                        "ORDER BY scope, key LIMIT %s",
+                        (user_id, scope.strip().lower(), max(1, int(limit))),
+                    )
+                else:
+                    cur.execute(
+                        f"SELECT id, user_id, scope, key, value, source, created_at, updated_at "
+                        f"FROM {self._schema}.preferences WHERE user_id = %s "
+                        "ORDER BY scope, key LIMIT %s",
+                        (user_id, max(1, int(limit))),
+                    )
+                return [dict(row) for row in cur.fetchall()]
+        except Exception as exc:
+            web_logger.warning(f"Memory list_preferences failed: {exc}")
+            return []
+
+    def get_preference(self, user_id: str, scope: str, key: str) -> str | None:
+        try:
+            with self._conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT value FROM {self._schema}.preferences "
+                    "WHERE user_id = %s AND scope = %s AND key = %s",
+                    (user_id, (scope or "general").strip().lower(), (key or "").strip().lower()),
+                )
+                row = cur.fetchone()
+                return str(row["value"]) if row else None
+        except Exception:
+            return None
+
+    def update_preference(
+        self,
+        user_id: str,
+        preference_id: int,
+        *,
+        value: str | None = None,
+        scope: str | None = None,
+        key: str | None = None,
+    ) -> bool:
+        fields: list[str] = []
+        values: list[Any] = []
+        if value is not None:
+            fields.append("value = %s")
+            values.append(" ".join(value.split()))
+        if scope is not None:
+            fields.append("scope = %s")
+            values.append(scope.strip().lower() or "general")
+        if key is not None:
+            fields.append("key = %s")
+            values.append(key.strip().lower())
+        if not fields:
+            return False
+        fields.append("updated_at = now()")
+        try:
+            with self._conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    f"UPDATE {self._schema}.preferences SET {', '.join(fields)} "
+                    "WHERE user_id = %s AND id = %s",
+                    (*values, user_id, preference_id),
+                )
+                return cur.rowcount > 0
+        except Exception as exc:
+            web_logger.warning(f"Memory update_preference failed: {exc}")
+            return False
+
+    def delete_preference(self, user_id: str, preference_id: int) -> bool:
+        try:
+            with self._conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    f"DELETE FROM {self._schema}.preferences WHERE user_id = %s AND id = %s",
+                    (user_id, preference_id),
+                )
+                return cur.rowcount > 0
+        except Exception as exc:
+            web_logger.warning(f"Memory delete_preference failed: {exc}")
+            return False
+
     # ------------------------------------------------------------ stats
 
     def stats(self, user_id: str) -> dict:
@@ -499,9 +633,19 @@ class MemoryRepository:
                     (user_id,),
                 )
                 pending = int(cur.fetchone()["n"])
-            return {"facts": facts, "episodes": episodes, "pending": pending}
+                cur.execute(
+                    f"SELECT count(*) AS n FROM {self._schema}.preferences WHERE user_id = %s",
+                    (user_id,),
+                )
+                preferences = int(cur.fetchone()["n"])
+            return {
+                "facts": facts,
+                "episodes": episodes,
+                "preferences": preferences,
+                "pending": pending,
+            }
         except Exception:
-            return {"facts": 0, "episodes": 0, "pending": 0}
+            return {"facts": 0, "episodes": 0, "preferences": 0, "pending": 0}
 
 
 _repository: MemoryRepository | None = None

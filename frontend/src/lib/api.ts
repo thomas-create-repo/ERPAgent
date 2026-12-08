@@ -234,6 +234,7 @@ export async function searchMemory(
 export async function getMemoryStats(): Promise<{
   facts: number;
   episodes: number;
+  preferences: number;
   pending: number;
 }> {
   const res = await fetch(`${BASE_URL}/memory/stats?user_id=${USER_ID}`);
@@ -268,4 +269,59 @@ export async function deleteMemoryEpisode(id: number): Promise<void> {
     { method: "DELETE" }
   );
   if (!res.ok) throw new Error(`Memory delete failed: ${res.status}`);
+}
+
+export interface MemoryPreference {
+  id: number;
+  scope: string;
+  key: string;
+  value: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getPreferences(
+  scope?: string
+): Promise<MemoryPreference[]> {
+  const params = new URLSearchParams({ user_id: USER_ID });
+  if (scope) params.set("scope", scope);
+  const res = await fetch(`${BASE_URL}/memory/preferences?${params}`);
+  if (!res.ok) throw new Error(`Preferences failed: ${res.status}`);
+  return res.json();
+}
+
+export async function setPreference(body: {
+  scope: string;
+  key: string;
+  value: string;
+}): Promise<MemoryPreference> {
+  const res = await fetch(`${BASE_URL}/memory/preferences`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: USER_ID, ...body }),
+  });
+  if (!res.ok) throw new Error(`Preference save failed: ${res.status}`);
+  return res.json();
+}
+
+export async function updatePreference(
+  id: number,
+  body: { scope?: string; key?: string; value?: string }
+): Promise<MemoryPreference> {
+  const res = await fetch(`${BASE_URL}/memory/preferences/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: USER_ID, ...body }),
+  });
+  if (!res.ok) throw new Error(`Preference update failed: ${res.status}`);
+  return res.json();
+}
+
+export async function deletePreference(id: number): Promise<void> {
+  const res = await fetch(
+    `${BASE_URL}/memory/preferences/${id}?user_id=${USER_ID}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw new Error(`Preference delete failed: ${res.status}`);
 }

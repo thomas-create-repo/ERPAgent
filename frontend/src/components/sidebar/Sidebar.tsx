@@ -109,7 +109,7 @@ export default function Sidebar({
     let cancelled = false;
     getMemoryStats()
       .then((stats) => {
-        if (!cancelled) setMemoryTotal(stats.facts + stats.episodes);
+        if (!cancelled) setMemoryTotal(stats.facts + stats.episodes + stats.preferences);
       })
       .catch(() => null);
     return () => {
