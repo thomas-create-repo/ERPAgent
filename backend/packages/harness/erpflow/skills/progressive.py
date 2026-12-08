@@ -303,7 +303,7 @@ class ProgressiveSkillsMiddleware(AgentMiddleware):
         if not isinstance(text, str):
             text = str(text)
         try:
-            from ..memory.run_config import current_thread_id
+            from ..run_config import current_thread_id
 
             thread = current_thread_id() or ""
         except Exception:  # pragma: no cover - 非 LangGraph 环境

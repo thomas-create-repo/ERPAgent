@@ -14,7 +14,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, Runtime
 from ..backends.artifact_service import artifact_service
 from ..backends.user_data import outputs_dir
 from ..log_utils import middleware_logger
-from ..memory.run_config import current_thread_id
+from ..run_config import current_thread_id
 
 
 class ArtifactFlushMiddleware(AgentMiddleware[AgentState[Any], None, Any]):

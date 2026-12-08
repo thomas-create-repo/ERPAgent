@@ -33,32 +33,27 @@ ERP 后端 (:8081)
 
 | # | 中间件 | 职责 |
 |---|---|---|
-| 0 | RuntimeBindingMiddleware | 绑定 run 级 user / store / memory_store / sandbox |
+| 0 | RuntimeBindingMiddleware | 绑定 run 级 user / store / sandbox |
 | 1 | SandboxHealthMiddleware | 沙箱健康检查 + 自动重连 |
 | 1.5 | ArtifactFlushMiddleware | 轮末扫描 outputs 并补传 RustFS |
 | 2 | TodoListMiddleware | `write_todos`（deepagents 默认不装，前端 plan 依赖它） |
 | 2.5 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
-| 3 | MemoryRetrievalMiddleware | pinned 画像 + retrieval gate + 预算注入（≤ MEMORY_INJECTION_TOKENS） |
-| 3.5 | OrderIntakeMiddleware | 订单意图路由 + 缺字段确定性中断 |
+| 3 | OrderIntakeMiddleware | 订单意图路由 + 缺字段确定性中断 |
+| 3.5 | MemoryRetrievalMiddleware | 检索门控 + facts / episodes 注入（≤ MEMORY_INJECTION_CHARS） |
 | 4 | ProgressiveSkillsMiddleware | 技能目录注入（**turn 级缓存**，不再每次模型调用重扫） |
 | 4.5 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
 | 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
 | 6 | ToolsSummarizationMiddleware | 工具调用摘要 |
-| 7 | MemoryJournalMiddleware | 轮末写 journal + 规则偏好（无 LLM） |
-| 8 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
-| 9 | ModelCallLimitMiddleware | 模型调用次数限制 |
-| 10 | ToolCallLimitMiddleware | 工具调用次数限制 |
+| 6.5 | MemoryJournalMiddleware | 轮末写 turn，worker 每 N 轮整合 facts + episode |
+| 7 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
+| 8 | ModelCallLimitMiddleware | 模型调用次数限制 |
+| 9 | ToolCallLimitMiddleware | 工具调用次数限制 |
 
-`MEMORY_RETRIEVAL_GATE` 三档：`on`（每轮问小模型）/ `auto`（规则优先，规则判不出才问）/
-`off`（从不检索）。`auto`/`off` 丢的只是相关事实/情节，pinned 画像与偏好始终注入。
-
-记忆整合不在请求路径上：`memory/worker.py` 的 `MemoryWorker` 轮询
-`memory_journal`（PostgreSQL `FOR UPDATE SKIP LOCKED`），每 N 轮或空闲时
-调用 `memory/consolidation.py`，再由 `MemoryKeeper` 双时态落库。
+跨会话记忆已收敛为极简版：facts + episodes，没有偏好抽取、profile、pinned 或人工确认队列。
 
 ## 4. 工具与 DataAgent
 
-- **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，**仅用户本轮明确要求时**）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、记忆工具、技能读取、bing_search
+- **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，**仅用户本轮明确要求时**）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、技能读取、bing_search
 - **23 个 ERP 工具**（MCP，默认进程内）：只给子 Agent，不注册到主 Agent
   - `procurement-order`：订单创建/修改/状态 + 零件/供应商查询
   - `sql-analyst`：只读数据工具
@@ -78,28 +73,32 @@ ERP 后端 (:8081)
   - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；
     本地 PyTorch 模型（如 `backend/embedding/bge-large`）用 `sentence_transformers`
 - **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务
-- **记忆管理 API**：`/api/memory`（列表 / 搜索 / 修正 / 删除 / 审核 / 清空）
+- **记忆工具**：`read_memory` / `remember` / `manage_memory`；没有前端确认队列
 
 启动日志会打印主 Agent 与子 Agent 各自的实际工具数量。
 
-## 5. 三层记忆
+## 5. 跨会话记忆（极简版）
 
-| 层 | 内容 | 介质 | 策略 |
-|---|---|---|---|
-| HOT | 当前会话消息、工具结果、todo | LangGraph 状态 + PostgreSQL checkpoint | 供恢复用，归档不删原消息 |
-| WARM | 有效语义记忆、近 7 天情节摘要 | PostgreSQL memory 表，动态注入 system prompt | 每次模型调用重读，摘要 ≤4000 字符 |
-| COLD | 历史情节、程序记忆 | PostgreSQL memory 表，按需检索 | BM25 + 时间衰减 + 频次 + 置信度，默认保留 90 天 |
+| 内容 | 介质 | 策略 |
+|---|---|---|
+| 事实 facts | PostgreSQL `agent_memory.facts` | 一句话事实（subject + content），FTS 检索 |
+| 近期经历 episodes | PostgreSQL `agent_memory.episodes` | 每批对话一句摘要，带日期 |
+| 待整合对话 turns | PostgreSQL `agent_memory.turns` | 每轮一条，整合后标记；默认保留 14 天 |
 
-命名空间：
+写路径：轮末只写 `turns`（不调 LLM）；后台 worker 每 6 轮或空闲 10 分钟后调用一次
+LLM，产出 facts + episode。读路径：每轮先用小模型判断“要不要查记忆”，命中则
+检索 top-k 注入，失败一律 fail-open / 不阻塞对话。
 
-```
-("memories", <user_id>, "semantic")     用户偏好等稳定事实
-("memories", <user_id>, "episodic")     每次会话一条 ep_<thread_id>
-("memories", <user_id>, "procedural")   经验/流程
-("user-preferences", <user_id>)         WARM 投影（兼容旧数据）
-```
+没有：关键词偏好抽取、profile/pinned 画像、人工确认队列、双时态版本。
+用户可通过 `remember` / `manage_memory` 或 `/api/memory` 修改和删除。
 
-读写集中在 `backend/packages/harness/erpflow/memory/keeper.py`，没有跨记录事务；检索单类最多读 500 条。
+其余持久化：
+
+| 内容 | 介质 | 策略 |
+|---|---|---|
+| 当前会话消息、工具结果、todo | LangGraph 状态 + PostgreSQL checkpoint | 供恢复用，归档不删原消息 |
+| Skills、产物元数据 | PostgreSQL `agent_state` Store | 按用户隔离 |
+| 产物文件与上传 | RustFS | 唯一持久化层 |
 
 ## 6. 沙箱
 
@@ -154,6 +153,12 @@ ERP 后端 (:8081)
 | DELETE | `/api/uploads/{filename}?user_id=` | 删除上传文件 |
 | GET | `/api/mcp/servers` | MCP server 列表及启用状态 |
 | POST | `/api/mcp/servers/{name}/toggle` | 启用/禁用某个 MCP server（body：`{"enabled": bool}`，下一条对话生效） |
+| GET | `/api/memory?user_id=&kind=fact\|episode` | 列出事实或经历 |
+| GET | `/api/memory/search?q=&user_id=&kind=` | 检索事实或经历 |
+| POST | `/api/memory/facts` | 手动新增一条事实 |
+| PATCH | `/api/memory/facts/{id}` | 修改一条事实 |
+| DELETE | `/api/memory/facts/{id}` | 删除一条事实 |
+| DELETE | `/api/memory/episodes/{id}` | 删除一条经历 |
 | GET | `/health` | 健康检查 |
 
 `resume` 的 `edit` 决策由后端补成框架要求的 `edited_action`，并把散参数包回 `order_data`。
@@ -162,7 +167,7 @@ ERP 后端 (:8081)
 
 - `backend/packages/harness/erpflow/subagents/configs/*.yaml`：子 Agent 工具集与提示词
 - `backend/config/sandbox_config.toml`：沙箱资源与镜像
-- `.env`：模型、数据库、ERP 地址、RustFS、记忆开关（见 `.env.example`）
+- `.env`：模型、数据库、ERP 地址、RustFS、记忆（见 `.env.example`）
 - RustFS：`RUSTFS_ENDPOINT`（默认 `http://localhost:9100`）、`RUSTFS_BUCKET`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`
 
 ## 9. 评测与验收

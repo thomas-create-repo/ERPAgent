@@ -2,10 +2,8 @@
 
 基于 LangGraph ``BaseStore`` 接口，使用 PostgreSQL 作为后端。给：
 - 用户自定义 Skills（``persisted-skills``）
-- 旧版用户偏好（``user-preferences``）
 - web_fetch 缓存等跨会话通用数据
 
-与记忆库分开：记忆走 :mod:`erpflow.memory.repository` 的专用表与 FTS；
 这里复用 langgraph-checkpoint-postgres 提供的 ``PostgresStore``，表落在
 ``agent_state`` schema（与 checkpoint / 网关会话同一个库）。
 
@@ -96,7 +94,7 @@ def get_store():
                 raise
             from langgraph.store.memory import InMemoryStore
 
-            web_logger.warning(f"Postgres store unavailable ({exc}); falling back to InMemoryStore. Skills/preferences will NOT survive a restart. Set STORE_FALLBACK_MEMORY=0 to fail fast.")
+            web_logger.warning(f"Postgres store unavailable ({exc}); falling back to InMemoryStore. Skills will NOT survive a restart. Set STORE_FALLBACK_MEMORY=0 to fail fast.")
             _store = InMemoryStore()
 
     return _store

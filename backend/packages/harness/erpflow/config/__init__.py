@@ -137,7 +137,6 @@ TRACING_PROJECT = _settings.tracing.project
 
 # ------------------------------------------------------------ Store 命名空间
 SKILLS_STORE_NAMESPACE = ("persisted-skills",)
-PREFERENCES_STORE_NAMESPACE = ("user-preferences",)
 
 
 def skills_store_namespace(user_id: str) -> tuple[str, str]:
@@ -189,5 +188,5 @@ __all__ = [
     # agent
     "MAX_MODEL_CALLS", "MAX_TOOL_CALLS", "SUMMARIZATION_THRESHOLD", "INTERRUPT_ON_TOOLS",
     "TRACING_ENABLED", "TRACING_PROJECT",
-    "SKILLS_STORE_NAMESPACE", "PREFERENCES_STORE_NAMESPACE", "skills_store_namespace",
+    "SKILLS_STORE_NAMESPACE", "skills_store_namespace",
 ]

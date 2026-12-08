@@ -1,6 +1,6 @@
 """
 数据模型定义
-ProcurementContext、UserPreferences、ChatRequest 等 Pydantic 模型
+ProcurementContext、ChatRequest 等 Pydantic 模型
 定义整个项目中流转的数据结构。这是类型安全的保障——所有请求、响应、上下文都通过这些模型约束。
 """
 from datetime import datetime
@@ -10,23 +10,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class UserPreferences(BaseModel):
-    """用户偏好模型"""
-    #Field 是 Pydantic 库中的一个函数，用于为数据模型的字段添加元数据（额外的描述信息）和验证规则。 例如default  description 还有min_length max_length等等
-    preferred_output: str = Field(default="markdown", description="首选输出格式: markdown/table/json")
-    preferred_chart_type: str = Field(default="bar", description="首选图表类型: bar/line/pie/scatter等")
-    preferred_currency: str = Field(default="CNY", description="首选货币单位")
-    preferred_language: str = Field(default="zh", description="首选语言: zh/en")
-    recent_suppliers: list[str] = Field(default_factory=list, description="最近查询的供应商")
-    recent_queries: list[str] = Field(default_factory=list, description="最近的查询记录")
-
-
 class ProcurementContext(BaseModel):
     """采购上下文 - 每次请求注入到 Agent state"""
     user_id: str = Field(default="default_user", description="用户ID")
     username: str = Field(default="用户", description="用户名")
-    preferences: dict = Field(default_factory=dict, description="用户偏好字典")
-    warm_memory: str = Field(default="", description="WARM 层记忆摘要（语义记忆 + 近期情节），注入系统提示词")
     session_start: str = Field(default_factory=lambda: datetime.now().isoformat())
 
 

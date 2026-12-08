@@ -1,7 +1,7 @@
 # Tool + delegation guide appended to the main system prompt.
 # Replaces the former deepagents ``memory=[AGENTS.md]`` injection: the framework
-# also added a ~5.1k character English memory guide that competed with the
-# project's own three-layer memory, so the useful part lives here instead.
+# also added a ~5.1k character English guide that competed with the
+# project prompt, so the useful part lives here instead.
 prompt = '''## 工具与委派
 
 ### 分派原则
@@ -15,7 +15,8 @@ prompt = '''## 工具与委派
 - `generate_document` / `generate_table_report`：生成最终文档
 - `web_fetch` / `bing_search`：网络检索
 - `download_sandbox_file` / `list_sandbox_files`：导出/查看沙箱文件
-- 记忆与技能：`read_memory` / `remember` / `manage_memory` / `list_skills` / `read_skill`
+- 记忆：`read_memory` / `remember` / `manage_memory`
+- 技能：`list_skills` / `read_skill`
 
 ### 委派要点
 - 委派时把「任务目标 + 数据范围 + 已知约束」一次说清，避免子 Agent 反问。

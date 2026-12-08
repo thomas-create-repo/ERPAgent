@@ -86,8 +86,9 @@ const TOOL_LABELS: Record<string, string> = {
   generate_table_report: "生成表格",
   download_sandbox_file: "下载文件",
   web_fetch: "抓取网页",
-  memory_search: "检索记忆",
-  memory_add: "写入记忆",
+  read_memory: "检索记忆",
+  remember: "写入记忆",
+  manage_memory: "管理记忆",
 };
 
 export function toolLabel(name: string): string {
@@ -130,7 +131,7 @@ export function classifyTool(name: string): ToolKind {
     return "visualize";
   }
   if (
-    /(^|_)(create|update|delete|insert|upsert|write|remember|manage_memory|install|execute|exec|run_code|run_python|shell|bash|transform|aggregate|compute)(_|$)/.test(
+    /(^|_)(create|update|delete|insert|upsert|write|install|execute|exec|run_code|run_python|shell|bash|transform|aggregate|compute)(_|$)/.test(
       n
     )
   ) {

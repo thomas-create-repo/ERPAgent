@@ -185,140 +185,87 @@ export async function toggleMcpServer(
   return data.message ?? "已应用";
 }
 
-// ===== 记忆管理 API =====
-export interface MemoryItem {
-  id: string;
-  type: string;
-  key: string;
-  subject: string;
-  category: string;
-  content: string;
-  summary: string;
-  tags: string[];
-  source: Record<string, unknown>;
-  confidence: number;
-  pinned: boolean;
-  evidence: string;
-  valid_from: string;
-  invalidated_at: string | null;
-  created_at: string;
-  updated_at: string;
-  ttl_days: number | null;
-  access_count: number;
-  last_accessed_at: string;
-}
 
-export interface MemoryStats {
-  by_type?: Record<string, number>;
-  total?: number;
-  pending_reviews?: number;
-  journal_pending?: number;
-  revision?: number;
-}
-
-export interface MemoryListResponse {
-  items: MemoryItem[];
-  stats: MemoryStats;
-  total: number;
-}
-
-export interface MemoryReview {
+// ===== 跨会话记忆 API =====
+export interface MemoryFact {
   id: number;
-  item_id: string;
-  kind: string;
-  payload: Record<string, unknown>;
-  status: string;
+  kind: "fact";
+  subject: string;
+  content: string;
+  source: string;
   created_at: string;
-  reviewed_at?: string | null;
-  reviewer?: string | null;
 }
 
-export async function getMemory(params?: {
-  type?: string;
-  category?: string;
-  includeInvalid?: boolean;
-  limit?: number;
-}): Promise<MemoryListResponse> {
-  const search = new URLSearchParams({ user_id: USER_ID });
-  if (params?.type) search.set("type", params.type);
-  if (params?.category) search.set("category", params.category);
-  if (params?.includeInvalid) search.set("include_invalid", "true");
-  if (params?.limit) search.set("limit", String(params.limit));
-  const res = await fetch(`${BASE_URL}/memory?${search}`);
+export interface MemoryEpisode {
+  id: number;
+  kind: "episode";
+  content: string;
+  happened_at: string;
+  created_at: string;
+}
+
+export type MemoryEntry = MemoryFact | MemoryEpisode;
+
+export async function getMemory(
+  kind: "fact" | "episode" = "fact",
+  limit = 100
+): Promise<MemoryEntry[]> {
+  const res = await fetch(
+    `${BASE_URL}/memory?user_id=${USER_ID}&kind=${kind}&limit=${limit}`
+  );
   if (!res.ok) throw new Error(`Memory failed: ${res.status}`);
   return res.json();
 }
 
 export async function searchMemory(
   q: string,
-  type?: string
-): Promise<MemoryListResponse> {
-  const search = new URLSearchParams({ user_id: USER_ID, q });
-  if (type) search.set("type", type);
-  const res = await fetch(`${BASE_URL}/memory/search?${search}`);
+  kind: "fact" | "episode" = "fact"
+): Promise<MemoryEntry[]> {
+  const params = new URLSearchParams({
+    user_id: USER_ID,
+    kind,
+    q,
+  });
+  const res = await fetch(`${BASE_URL}/memory/search?${params}`);
   if (!res.ok) throw new Error(`Memory search failed: ${res.status}`);
   return res.json();
 }
 
-export async function updateMemoryItem(
-  id: string,
-  fields: { content?: string; subject?: string; category?: string; pinned?: boolean }
-): Promise<MemoryItem> {
-  const res = await fetch(`${BASE_URL}/memory/${encodeURIComponent(id)}`, {
+export async function getMemoryStats(): Promise<{
+  facts: number;
+  episodes: number;
+  pending: number;
+}> {
+  const res = await fetch(`${BASE_URL}/memory/stats?user_id=${USER_ID}`);
+  if (!res.ok) throw new Error(`Memory stats failed: ${res.status}`);
+  return res.json();
+}
+
+export async function updateMemoryFact(
+  id: number,
+  body: { subject?: string; content?: string }
+): Promise<MemoryFact> {
+  const res = await fetch(`${BASE_URL}/memory/facts/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: USER_ID, ...fields }),
+    body: JSON.stringify({ user_id: USER_ID, ...body }),
   });
   if (!res.ok) throw new Error(`Memory update failed: ${res.status}`);
   return res.json();
 }
 
-export async function deleteMemoryItem(id: string): Promise<void> {
+export async function deleteMemoryFact(id: number): Promise<void> {
   const res = await fetch(
-    `${BASE_URL}/memory/${encodeURIComponent(id)}?user_id=${USER_ID}`,
+    `${BASE_URL}/memory/facts/${id}?user_id=${USER_ID}`,
     { method: "DELETE" }
   );
   if (!res.ok) throw new Error(`Memory delete failed: ${res.status}`);
 }
 
-export async function getMemoryReviews(): Promise<MemoryReview[]> {
-  const res = await fetch(`${BASE_URL}/memory/review?user_id=${USER_ID}`);
-  if (!res.ok) throw new Error(`Memory reviews failed: ${res.status}`);
-  return res.json();
-}
-
-export async function decideMemoryReview(
-  id: number,
-  action: "approve" | "reject"
-): Promise<void> {
-  const res = await fetch(`${BASE_URL}/memory/review/${id}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: USER_ID, action }),
-  });
-  if (!res.ok) throw new Error(`Memory review failed: ${res.status}`);
-}
-
-export async function clearMemory(scope = "all"): Promise<void> {
-  const res = await fetch(`${BASE_URL}/memory/clear`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: USER_ID, scope }),
-  });
-  if (!res.ok) throw new Error(`Memory clear failed: ${res.status}`);
-}
-
-export interface MemoryEvent {
-  id: number;
-  kind: string;
-  payload: Record<string, unknown>;
-  created_at: string;
-}
-
-export async function getMemoryEvents(limit = 30): Promise<MemoryEvent[]> {
+export async function deleteMemoryEpisode(id: number): Promise<void> {
   const res = await fetch(
-    `${BASE_URL}/memory/events?user_id=${USER_ID}&limit=${limit}`
+    `${BASE_URL}/memory/episodes/${id}?user_id=${USER_ID}`,
+    { method: "DELETE" }
   );
-  if (!res.ok) throw new Error(`Memory events failed: ${res.status}`);
-  return res.json();
+  if (!res.ok) throw new Error(`Memory delete failed: ${res.status}`);
 }

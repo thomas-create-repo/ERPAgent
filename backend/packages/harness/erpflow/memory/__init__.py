@@ -1,50 +1,21 @@
-"""三层记忆模块。
+"""Minimal cross-session memory: facts + episodes, no profile, no review queue."""
 
-分层：
-    HOT  = 当前会话上下文（LangGraph Checkpointer，不在本模块内）
-    WARM = 语义记忆 + 近期情节，常驻注入 system_prompt
-    COLD = 全部历史归档 / 程序记忆，按需检索（read_memory 工具）
-
-对外只需要两个东西：``MemoryKeeper``（读写门面）和 ``MemoryConfig``（参数）。
-本包**不依赖 langchain / psycopg**，可以独立测试。
-"""
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .keeper import MemoryKeeper
-from .namespaces import (
-    episodic_ns,
-    legacy_preferences_ns,
-    org_policies_ns,
-    procedural_ns,
-    semantic_ns,
-    type_ns,
-)
-from .repository import (
-    PostgresMemoryRepository,
-    get_memory_store,
-    reset_memory_store_for_tests,
-)
-from .types import (
-    COLD,
-    EPISODIC,
-    HOT,
-    MEMORY_TYPES,
-    PROCEDURAL,
-    SEMANTIC,
-    WARM,
-    MemoryItem,
-)
+from .injection import MEMORY_SLOT, build_block
+from .repository import MemoryRepository, get_memory_repository, reset_memory_repository
+from .tools import manage_memory, read_memory, remember
+from .worker import MemoryWorker
 
 __all__ = [
-    "MemoryKeeper",
-    "MemoryConfig",
     "DEFAULT_MEMORY_CONFIG",
-    "PostgresMemoryRepository",
-    "get_memory_store",
-    "reset_memory_store_for_tests",
-    "MemoryItem",
-    "MEMORY_TYPES",
-    "SEMANTIC", "EPISODIC", "PROCEDURAL",
-    "HOT", "WARM", "COLD",
-    "semantic_ns", "episodic_ns", "procedural_ns",
-    "org_policies_ns", "legacy_preferences_ns", "type_ns",
+    "MemoryConfig",
+    "MEMORY_SLOT",
+    "MemoryRepository",
+    "MemoryWorker",
+    "build_block",
+    "get_memory_repository",
+    "reset_memory_repository",
+    "manage_memory",
+    "read_memory",
+    "remember",
 ]

@@ -1,52 +1,25 @@
-"""Batch consolidation: journal rows -> profile / facts / episode.
+"""Distill a batch of turns into facts + one episode.
 
-Borrowed from waku-agent's consolidation, adapted to ERP:
-- extract only what the user said (or a tool confirmed);
-- never store the assistant's own operating state or "memory has no X";
-- don't restate memory the turn read;
-- don't duplicate findings already in an artifact;
-- keep high-impact facts (price/policy/approval) for human review.
+No keyword extraction: the model decides what is worth keeping. The server
+only validates shape, deduplicates exact rows, and stores.
 """
 from __future__ import annotations
 
 import json
-import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from datetime import datetime
-from typing import Any
+from datetime import date
 
-from ..prompts import get_patterns, get_prompt
+from ..log_utils import middleware_logger
+from ..prompts import get_prompt
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .filters import (
-    drop_reason,
-    duplicates_profile,
-    is_assistant_only,
-    is_high_impact,
-    is_question_only,
-    near_duplicate,
-    strip_high_impact,
-    strip_profile_details,
-)
-from .types import SEMANTIC, utcnow
-
-log = logging.getLogger("erpflow.memory")
+from .repository import MemoryRepository
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-consolidate")
-_PROFILE_SECTIONS = ("role", "business_context", "working_style", "top_of_mind")
-
 CONSOLIDATION_PROMPT = get_prompt("memory/consolidation")
-_ARTIFACT_PATTERN = get_patterns("memory/consolidation")["artifact_line"]
 
 
-class _Msg:
-    def __init__(self, type_: str, content: str):
-        self.type = type_
-        self.content = content
-
-
-def _extract_text(response) -> str:
+def _content(response) -> str:
     content = getattr(response, "content", response)
     if isinstance(content, str):
         return content
@@ -77,7 +50,7 @@ def _conversation(rows: list[dict]) -> str:
     for row in rows:
         user = " ".join(str(row.get("user_text") or "").split())[:1200]
         assistant = " ".join(str(row.get("assistant_text") or "").split())[:1200]
-        note = " ".join(str(row.get("tool_notes") or "").split())[:600]
+        note = " ".join(str(row.get("tool_notes") or "").split())[:500]
         if user:
             lines.append(f"User: {user}")
         if assistant:
@@ -87,112 +60,50 @@ def _conversation(rows: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
-# Tool notes contain both source-of-truth results (ERP lookups) and artifact
-# metadata. Only the latter should suppress facts; treating every tool note as
-# an artifact made "subject appears in tool output" drop confirmed facts.
-_ARTIFACT_LINE = re.compile(_ARTIFACT_PATTERN, re.IGNORECASE)
+def _existing_facts(repo: MemoryRepository, user_id: str) -> str:
+    rows = repo.list_facts(user_id, limit=20)
+    if not rows:
+        return "(empty)"
+    return "\n".join(
+        f"- [{row.get('subject') or '?'}] {row.get('content')}" for row in rows
+    )
 
 
-def _artifact_text(rows: list[dict]) -> str:
-    lines: list[str] = []
-    for row in rows:
-        for line in str(row.get("tool_notes") or "").splitlines():
-            if _ARTIFACT_LINE.search(line):
-                lines.append(line)
-    return "\n".join(lines)
-
-
-def _snapshot(keeper, now: datetime | None = None) -> tuple[str, str]:
-    now_dt = now or utcnow()
-    profile: list[str] = []
-    facts: list[str] = []
-    for item in keeper.list_items(SEMANTIC):
-        if not item.is_valid(now_dt):
+def _normalize(data: dict) -> dict:
+    facts: list[dict] = []
+    for raw in data.get("facts") or []:
+        if not isinstance(raw, dict):
             continue
-        if item.key.startswith("profile."):
-            profile.append(f"- {item.key[8:]}: {item.content}")
-        elif not item.pinned:
-            facts.append(f"- [{item.id}] {item.subject or item.key}: {item.content}")
-    return "\n".join(profile) or "(empty)", "\n".join(facts[:20]) or "(empty)"
-
-
-def _existing_facts(keeper, now: datetime | None = None) -> list[dict]:
-    now_dt = now or utcnow()
-    return [
-        {"subject": item.subject, "content": item.content}
-        for item in keeper.list_items(SEMANTIC)
-        if item.is_valid(now_dt) and not item.pinned and not item.key.startswith("profile.")
-    ]
-
-
-def _fallback(rows: list[dict], config: MemoryConfig, thread_id: str) -> dict:
-    """No LLM: keep only deterministic preferences and a one-line episode."""
-    try:
-        from .extractor import extract_preferences, summarize_episode
-
-        messages = []
-        for row in rows:
-            if row.get("user_text"):
-                messages.append(_Msg("human", str(row["user_text"])))
-            if row.get("assistant_text"):
-                messages.append(_Msg("ai", str(row["assistant_text"])))
-        preferences = extract_preferences(messages, config)
-        digest = summarize_episode(messages, config, thread_id=thread_id)
-        episode = {
-            "summary": digest.get("summary", ""),
-            "goal": digest.get("goal", ""),
-            "task_type": digest.get("task_type", "general"),
-            "tags": digest.get("tags", []),
-            "tools": digest.get("tools", []),
-        } if digest.get("summary") else None
-        return {
-            "profile": {},
-            "facts": [],
-            "preferences": {
-                k: v for k, v in preferences.items()
-                if k.startswith("preferred_")
-            },
-            "episode": episode,
-            "factsToRemove": [],
-            "review_facts": [],
-            "noUpdate": False,
-            "used_llm": False,
-            "dropped": {"llm_error": 1},
-        }
-    except Exception:
-        return {
-            "profile": {}, "facts": [], "preferences": {},
-            "episode": None, "factsToRemove": [], "review_facts": [],
-            "noUpdate": True, "used_llm": False,
-            "dropped": {"llm_error": 1},
-        }
+        content = " ".join(str(raw.get("content") or "").split())
+        if not content:
+            continue
+        facts.append(
+            {
+                "subject": " ".join(str(raw.get("subject") or "").split())[:120],
+                "content": content[:500],
+            }
+        )
+        if len(facts) >= 8:
+            break
+    episode = str(data.get("episode") or "").strip()
+    return {"facts": facts, "episode": episode[:500]}
 
 
 def distill(
     rows: list[dict],
-    keeper,
+    repo: MemoryRepository,
+    user_id: str,
     *,
     llm=None,
     config: MemoryConfig | None = None,
-    now: datetime | None = None,
-) -> dict[str, Any]:
-    """Turn a batch of journal rows into a normalized, filtered payload."""
+) -> dict | None:
+    cfg = config or DEFAULT_MEMORY_CONFIG
     if not rows:
-        return {
-            "profile": {}, "facts": [], "preferences": {}, "episode": None,
-            "factsToRemove": [], "review_facts": [], "noUpdate": True,
-            "used_llm": False, "dropped": {},
-        }
-
-    cfg = config or getattr(keeper, "config", DEFAULT_MEMORY_CONFIG)
-    thread_id = str(rows[-1].get("thread_id") or "")
-    profile_text, facts_text = _snapshot(keeper, now)
+        return {"facts": [], "episode": ""}
     prompt = CONSOLIDATION_PROMPT.format(
-        profile=profile_text,
-        facts=facts_text,
+        facts=_existing_facts(repo, user_id),
         conversation=_conversation(rows),
     )
-
     try:
         if llm is None:
             from ..config import get_llm
@@ -201,126 +112,43 @@ def distill(
         response = _EXECUTOR.submit(lambda: llm.invoke(prompt)).result(
             timeout=cfg.llm_timeout_seconds
         )
-        data = _parse_json(_extract_text(response))
-        if not data:
+        data = _parse_json(_content(response))
+        if data is None:
             raise ValueError("consolidation returned no JSON")
+        return _normalize(data)
     except (FutureTimeout, Exception) as exc:
-        log.warning("Memory consolidation LLM failed (%s); using rules", exc)
-        return _fallback(rows, cfg, thread_id)
+        middleware_logger.warning(f"Memory consolidation failed: {exc}")
+        return None
 
-    payload = _normalize(data)
-    recalled = "\n".join(str(r.get("recalled_text") or "") for r in rows)
-    artifacts = _artifact_text(rows)
-    user_text = "\n".join(str(r.get("user_text") or "") for r in rows)
-    assistant_text = "\n".join(str(r.get("assistant_text") or "") for r in rows)
-    tool_text = "\n".join(str(r.get("tool_notes") or "") for r in rows)
-    existing = _existing_facts(keeper, now)
-    profile_texts = [profile_text]
-    profile_texts.extend(
-        block.get("summary", "")
-        for block in (payload.get("profile") or {}).values()
-        if block.get("shouldUpdate") and block.get("summary")
-    )
 
-    kept: list[dict] = []
-    review: list[dict] = []
-    dropped: dict[str, int] = {}
+def consolidate_user(
+    repo: MemoryRepository,
+    user_id: str,
+    config: MemoryConfig | None = None,
+    *,
+    worker_id: str = "worker",
+) -> int:
+    """Claim due turns, distill, store, mark consolidated. Returns kept count."""
+    cfg = config or DEFAULT_MEMORY_CONFIG
+    rows = repo.claim_turns(user_id, worker_id, limit=cfg.consolidate_every)
+    if not rows:
+        return 0
+    payload = distill(rows, repo, user_id, config=cfg)
+    if payload is None:
+        # Leave rows claimed; the claim expires and the next worker retries.
+        return 0
+
+    kept = 0
     for fact in payload["facts"]:
-        confidence = float(fact.get("confidence") or 0)
-        if confidence < cfg.fact_min_confidence:
-            dropped["low_confidence"] = dropped.get("low_confidence", 0) + 1
-            continue
-        reason = drop_reason(fact, recalled_text=recalled, artifact_text=artifacts)
-        if reason:
-            dropped[reason] = dropped.get(reason, 0) + 1
-            continue
-        if is_assistant_only(
-            fact,
-            user_text=user_text,
-            assistant_text=assistant_text,
-            tool_text=tool_text,
+        if repo.add_fact(
+            user_id,
+            fact["subject"],
+            fact["content"],
+            source="consolidation",
         ):
-            dropped["assistant_only"] = dropped.get("assistant_only", 0) + 1
-            continue
-        if is_question_only(
-            fact, user_text=user_text, tool_text=tool_text
-        ):
-            dropped["question_only"] = dropped.get("question_only", 0) + 1
-            continue
-        if duplicates_profile(fact, profile_texts):
-            dropped["profile_duplicate"] = dropped.get("profile_duplicate", 0) + 1
-            continue
-        if near_duplicate(fact, existing):
-            dropped["near_duplicate"] = dropped.get("near_duplicate", 0) + 1
-            continue
-        if cfg.high_impact_review and is_high_impact(fact):
-            review.append(fact)
-            continue
-        kept.append(fact)
-
-    payload["facts"] = kept
-    payload["review_facts"] = review
-    payload["dropped"] = dropped
-    payload["used_llm"] = True
-    return payload
-
-
-def _normalize(data: dict) -> dict[str, Any]:
-    profile: dict[str, dict] = {}
-    raw_profile = data.get("profile") or {}
-    if isinstance(raw_profile, dict):
-        for section in _PROFILE_SECTIONS:
-            block = raw_profile.get(section)
-            if isinstance(block, dict):
-                summary = strip_profile_details(
-                    strip_high_impact(
-                        str(block.get("summary") or "").strip()
-                    )
-                )
-                profile[section] = {
-                    "summary": summary,
-                    "shouldUpdate": bool(block.get("shouldUpdate", False))
-                    and bool(summary),
-                }
-
-    facts: list[dict] = []
-    for raw in data.get("facts") or []:
-        if not isinstance(raw, dict):
-            continue
-        subject = str(raw.get("subject") or "").strip()
-        content = str(raw.get("content") or "").strip()
-        if not content:
-            continue
-        facts.append(
-            {
-                "subject": subject,
-                "content": content,
-                "category": str(raw.get("category") or "knowledge"),
-                "confidence": float(raw.get("confidence") or 0.6),
-                "ttl_days": raw.get("ttl_days"),
-            }
-        )
-
-    episode = data.get("episode")
-    if isinstance(episode, str):
-        episode = {"summary": episode}
-    if not isinstance(episode, dict):
-        episode = None
-
-    preferences = data.get("preferences")
-    if not isinstance(preferences, dict):
-        preferences = {}
-
-    return {
-        "profile": profile,
-        "facts": facts,
-        "preferences": preferences,
-        "episode": episode,
-        "factsToRemove": [
-            str(item) for item in (data.get("factsToRemove") or [])
-        ],
-        "noUpdate": bool(data.get("noUpdate")),
-        "review_facts": [],
-        "dropped": {},
-        "used_llm": True,
-    }
+            kept += 1
+    episode = payload.get("episode") or ""
+    if episode:
+        repo.add_episode(user_id, episode, happened_at=date.today())
+    repo.mark_consolidated([int(row["id"]) for row in rows])
+    return kept

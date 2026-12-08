@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_router)      # /api/chat/*
     app.include_router(history_router)   # /api/history
     app.include_router(mcp_router)       # /api/mcp/*
-    app.include_router(memory_router)    # /api/memory/*
+    app.include_router(memory_router)    # /api/memory
     app.include_router(uploads_router)   # /api/uploads
 
     def _file_response(file_path, display_name: str, *, force_download: bool = False):

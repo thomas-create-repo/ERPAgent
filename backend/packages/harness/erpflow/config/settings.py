@@ -160,7 +160,6 @@ def _build_settings() -> Settings:
         agent_db=AgentDbSettings(
             url=(
                 get_env("AGENT_DB_URL", "")
-                or get_env("MEMORY_DB_URL", "")
                 or get_env("ERP_DB_URL", "")
                 or DEFAULT_AGENT_DB_URL
             ),

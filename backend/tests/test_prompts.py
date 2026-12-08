@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from erpflow.prompts import (
     DEFAULT_PROMPTS_DIR,
-    get_patterns,
     get_prompt,
     load_config_file,
 )
@@ -14,24 +13,20 @@ from erpflow.subagents.loader import (
 )
 
 
-def test_memory_prompts_and_patterns_load():
+def test_prompt_tree_loads():
     assert DEFAULT_PROMPTS_DIR.exists()
-    assert get_prompt("memory/gate").startswith("你是采购助手的记忆检索门控")
-    assert "distill a procurement assistant" in get_prompt("memory/consolidation")
-    assert "记忆抽取器" in get_prompt("memory/llm_extract")
-    filters = get_patterns("memory/filters")
-    assert filters["ops_state"]
-    assert filters["high_impact"]
-    extractor = get_patterns("memory/extractor")
-    assert extractor["supplier_name"]
+    assert get_prompt("agent/main").startswith("你是“智能采购助手”")
+    assert get_prompt("agent/tooling")
+    assert get_prompt("agent/memory_usage")
+    assert get_prompt("memory/gate")
+    assert "facts" in get_prompt("memory/consolidation")
 
 
 def test_system_prompts_keep_format_placeholders():
     main = get_prompt("agent/main")
-    usage = get_prompt("agent/memory_usage")
     assert "{user_id}" in main
-    assert "{warm_memory}" in main
-    assert "记忆使用规范" in usage
+    assert "{username}" in main
+    assert "<!-- LIVE_MEMORY -->" in main
 
 
 def test_subagent_prompts_live_in_tree():

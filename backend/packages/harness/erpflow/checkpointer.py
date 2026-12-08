@@ -4,7 +4,7 @@
 server 启动时按文件路径加载（不是按包导入），所以**这里必须用绝对 import**：
 相对 import 会报 "attempted relative import with no known parent package"。
 
-存储统一走 PostgreSQL（与网关会话、记忆、沙箱映射同一个库），默认 schema
+存储统一走 PostgreSQL（与网关会话、沙箱映射同一个库），默认 schema
 ``agent_state``；``AGENT_DB_URL`` 为空时复用 ``ERP_DB_URL``。
 Postgres 不可用时默认回退 InMemorySaver，可在生产设置
 ``CHECKPOINT_FALLBACK_MEMORY=0`` 让启动直接失败，避免静默丢 checkpoint。

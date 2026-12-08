@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, LocalShellBackend, StoreBackend
@@ -27,7 +27,8 @@ from ..config import (
 )
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
-from ..memory.repository import get_memory_store
+from ..memory.injection import MEMORY_SLOT
+from ..memory.repository import get_memory_repository
 from ..prompts import get_prompt
 from ..schema import ProcurementContext
 from .bootstrap import bootstrap_sandbox
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
     from langgraph.store.base import BaseStore
 
 
-# 主 Agent 只保留编排/展示/记忆/技能工具。
+# 主 Agent 只保留编排/展示/技能工具。
 # ERP 查询与 SQL 都下沉到子 Agent，避免主上下文携带 30+ 个工具 schema。
 _MAIN_TOOL_ALLOWLIST = frozenset(
     {
@@ -113,7 +114,7 @@ def create_main_agent(
     6. 创建 Agent
 
     Args:
-        user_context: 用户上下文（含偏好）
+        user_context: 用户上下文（用户 ID / 用户名）
         checkpointer: LangGraph checkpointer（会话持久化）
         store: LangGraph store（跨会话存储）
         enable_sandbox: 是否领取/创建用户沙箱。state 读取等非执行路径应传 False。
@@ -213,11 +214,18 @@ def create_main_agent(
                     download_sandbox_file, list_sandbox_files,
                     generate_document, generate_table_report]
 
-    # 三层记忆：COLD 层按需检索 + 显式写入（WARM 层已在系统提示词里常驻注入）
-    if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
-        from ..tools.memory_tools import manage_memory, read_memory, remember
-        custom_tools.extend([read_memory, remember, manage_memory])
     all_tools = mcp_tools + custom_tools
+
+    # 极简跨会话记忆：事实 + 近期经历，没有偏好抽取/画像/确认队列。
+    memory_repo = (
+        get_memory_repository(DEFAULT_MEMORY_CONFIG)
+        if DEFAULT_MEMORY_CONFIG.enabled
+        else None
+    )
+    if memory_repo is not None:
+        from ..memory.tools import manage_memory, read_memory, remember
+        custom_tools.extend([read_memory, remember, manage_memory])
+        all_tools = mcp_tools + custom_tools
 
     # ===== 3.5 DataAgent 只读工具（只给 sql-analyst） =====
     data_tools = []
@@ -306,8 +314,6 @@ def create_main_agent(
     # 自定义中间件
     # Harness 阶段状态机（仅 phase / plan，不做结果审查）
     from ..middlewares.artifact_flush import ArtifactFlushMiddleware
-    from ..middlewares.memory_journal import MemoryJournalMiddleware
-    from ..middlewares.memory_retrieval import MemoryRetrievalMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
     from ..middlewares.phase import HarnessPhaseMiddleware
     from ..middlewares.runtime_binding import RuntimeBindingMiddleware
@@ -316,44 +322,24 @@ def create_main_agent(
     from ..middlewares.skills_sync import SkillsSyncMiddleware
     from ..middlewares.tools_summarization import ToolsSummarizationMiddleware
     from ..middlewares.user_skills_restore import UserSkillsRestoreMiddleware
-    from ..middlewares.warm_memory import WARM_MEMORY_SLOT
 
-    memory_store = get_memory_store()
-    if getattr(memory_store, "supports_journal", False):
-        memory_before = [
-            MemoryRetrievalMiddleware(
-                store=memory_store, user_id=user_context.user_id
-            )
-        ]
-        memory_after = [
-            MemoryJournalMiddleware(
-                store=memory_store, user_id=user_context.user_id
-            )
-        ]
-    else:
-        # Non-journal Store (tests / alternative backends) keeps the V1 middlewares.
-        from ..middlewares.memory_consolidation import MemoryConsolidationMiddleware
-        from ..middlewares.memory_update import MemoryUpdateMiddleware
-        from ..middlewares.warm_memory import WarmMemoryMiddleware
+    memory_before: list[Any] = []
+    memory_after: list[Any] = []
+    if memory_repo is not None:
+        from ..middlewares.memory_journal import MemoryJournalMiddleware
+        from ..middlewares.memory_retrieval import MemoryRetrievalMiddleware
 
         memory_before = [
-            WarmMemoryMiddleware(
-                store=memory_store, user_id=user_context.user_id
-            )
+            MemoryRetrievalMiddleware(memory_repo, user_context.user_id)
         ]
         memory_after = [
-            MemoryUpdateMiddleware(
-                store=memory_store, user_id=user_context.user_id
-            ),
-            MemoryConsolidationMiddleware(
-                store=memory_store, user_id=user_context.user_id
-            ),
+            MemoryJournalMiddleware(memory_repo, user_context.user_id)
         ]
 
     # 注意：create_deep_agent 内部已自动添加：
     # - SummarizationMiddleware（自动摘要 + compact_conversation 工具）
     # - FilesystemMiddleware, SkillsMiddleware, SubAgentMiddleware
-    # - TodoListMiddleware, PatchToolCallsMiddleware, MemoryMiddleware
+    # - TodoListMiddleware, PatchToolCallsMiddleware（deepagents 内置）
     # 我们只需添加自定义中间件 + 调用限制
     # 沙箱重建后不仅替换底层 Docker 连接，还要重新填充项目、基础 Skills 和
     # 用户持久化 Skills。两个中间件持有同一个稳定 Proxy，缓存必须一起失效。
@@ -381,12 +367,11 @@ def create_main_agent(
         user_skills_restore_middleware.restore_now()
 
     middlewares = [
-        # --- 自定义中间件（执行顺序 1→7）---
+        # --- 自定义中间件 ---
         # 必须最外层：先绑定本 run 的 user/store/sandbox，内层工具和子 Agent 才能取到。
         RuntimeBindingMiddleware(
             user_id=user_context.user_id,
             store=store,
-            memory_store=memory_store,
             sandbox=sandbox_backend if managed_sandbox else None,
         ),
         SandboxHealthMiddleware(
@@ -408,8 +393,8 @@ def create_main_agent(
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
         user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
         ToolsSummarizationMiddleware(),                               # 6. 摘要监控
-        *memory_after,                                                # 7. journal / 偏好 / 情节
-        SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 8. 熔断器
+        *memory_after,
+        SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 7. 熔断器
         # 结果审查（RubricMiddleware）已移除：不再自动重写用户答案。
         # --- 框架内置中间件（调用限制）---
         ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS),          # 模型调用上限
@@ -420,17 +405,18 @@ def create_main_agent(
     # 用逐项替换而不是 str.format：提示词里可能包含 LaTeX 花括号（如 \sqrt{d_k}），
     # str.format 会把 {d_k} 误当成占位符并抛 KeyError。
     system_prompt = get_prompt("agent/main")
+    system_prompt = system_prompt.replace(
+        MEMORY_SLOT, MEMORY_SLOT if memory_repo is not None else ""
+    )
     for _key, _val in (
         ("user_id", user_context.user_id),
         ("username", user_context.username),
-        ("preferences", "以本次动态加载的记忆为准"),
-        ("warm_memory", WARM_MEMORY_SLOT),
     ):
         system_prompt = system_prompt.replace("{" + _key + "}", str(_val))
     # 工具/委派手册：原来是 deepagents ``memory=[AGENTS.md]``，会额外注入
-    # ~5.1k 字符的英文记忆指南，并与项目三层记忆争夺“怎么写记忆”的解释权。
+    # ~5.1k 字符的英文指南。
     system_prompt += "\n" + get_prompt("agent/tooling")
-    if DEFAULT_MEMORY_CONFIG.memory_tools_enabled:
+    if memory_repo is not None:
         system_prompt += "\n" + get_prompt("agent/memory_usage")
     # 注入子Agent委派上下文协议
     if delegation_prompt:

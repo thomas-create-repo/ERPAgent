@@ -2,7 +2,7 @@
 
 这些测试保护三条设计约束，防止再次退回到“模型顺手画图 / 反复重扫”：
 1. 提示词与技能把图表、报告限定为“用户本轮明确要求”；
-2. 主 Agent 记忆偏好只影响样式，不表示要出图；
+2. 图表/报告偏好只影响样式，不表示要出图；
 3. skill 目录 / SQL 语义层上下文在一个 turn 内只计算一次。
 """
 from __future__ import annotations
@@ -32,11 +32,6 @@ def test_main_prompt_gates_chart_and_report_on_explicit_request():
 
     # 偏好只影响样式。
     assert "偏好只影响样式" in main
-
-
-def test_memory_usage_does_not_encourage_charting():
-    usage = get_prompt("agent/memory_usage")
-    assert "不代表本轮要出图" in usage
 
 
 def test_tooling_prompt_replaces_framework_memory_guide():
@@ -252,13 +247,6 @@ def test_write_todos_tool_matches_the_prompt_contract():
     assert [tool.name for tool in TodoListMiddleware().tools] == ["write_todos"]
     assert "TodoListMiddleware" in inspect.getsource(build_module.create_main_agent)
     assert "write_todos" in get_prompt("agent/main")
-
-
-def test_preference_labels_state_style_only():
-    from erpflow.memory.keeper import _PREFERENCE_LABELS
-
-    assert "不表示本轮要画图" in _PREFERENCE_LABELS["preferred_chart_type"]
-    assert "不表示本轮要出文件" in _PREFERENCE_LABELS["preferred_output"]
 
 
 # ---------------------------------------------------------------- 子 Agent 硬上限

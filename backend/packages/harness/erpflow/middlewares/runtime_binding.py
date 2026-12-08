@@ -35,11 +35,9 @@ class RuntimeBindingMiddleware(AgentMiddleware):
         user_id: str,
         store: Any = None,
         sandbox: Any = None,
-        memory_store: Any = None,
     ) -> None:
         self._user_id = user_id
         self._store = store
-        self._memory_store = memory_store
         self.tools = []
         # 构建 Agent 时注册稳定 Proxy；工具调用时仍会按 user_id 重新绑定。
         if sandbox is not None:
@@ -54,8 +52,7 @@ class RuntimeBindingMiddleware(AgentMiddleware):
         store = getattr(runtime, "store", None)
         if store is None:
             store = self._store
-        memory_store = self._memory_store if self._memory_store is not None else store
-        return bind_runtime(self._user_id, store, memory_store), bind_sandbox(self._user_id)
+        return bind_runtime(self._user_id, store), bind_sandbox(self._user_id)
 
     def wrap_tool_call(
         self,

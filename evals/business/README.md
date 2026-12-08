@@ -2,7 +2,7 @@
 
 ## 范围
 
-真实 DeepSeek 调用 + `create_main_agent` 原有组装，保留系统提示、业务子 Agent、Skills、记忆中间件和 HITL。
+真实 DeepSeek 调用 + `create_main_agent` 原有组装，保留系统提示、业务子 Agent、Skills 和 HITL。
 四个 MCP 工具注册模块的原函数与参数契约不变，用注册适配器接入 LangChain；函数内 ERP HTTP 客户端替换为内存业务数据。
 不是 HTTP/SSE MCP 传输测试，不访问真实 Java ERP，也不创建真实订单。
 

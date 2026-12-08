@@ -70,7 +70,7 @@ async def _one(case):
         for module,register in [('parts_tools','register_parts_tools'),('suppliers_tools','register_supplier_tools'),('inventory_tools','register_inventory_tools'),('order_tools','register_order_tools')]:
             mod=importlib.import_module('erpflow.integrations.erp.tools.'+module)
             stack.enter_context(patch.object(mod,'erp_client',erp));getattr(mod,register)(registry)
-        names={t.name for t in registry.tools}|{'request_order_info','list_skills','read_skill','read_skill_resource','read_memory','remember'}
+        names={t.name for t in registry.tools}|{'request_order_info','list_skills','read_skill','read_skill_resource'}
         def safe_builder(**kw):
             kw['backend']=StateBackend();kw['memory']=[]
             kw['tools']=[t for t in kw['tools'] if t.name in names]

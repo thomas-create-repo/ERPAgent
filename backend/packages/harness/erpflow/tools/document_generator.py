@@ -26,7 +26,7 @@ from ..backends.sandbox_holder import get_sandbox
 from ..backends.user_data import user_data_dir_name
 from ..config import DOWNLOAD_DIR, SANDBOX_OUTPUTS_DIR
 from ..log_utils import agent_logger
-from ..memory.run_config import current_thread_id
+from ..run_config import current_thread_id
 from ..runtime_context import get_current_user_id
 from .path_safety import UnsafePathError, resolve_under
 

@@ -21,7 +21,8 @@
 - **零部件 / 供应商查询**：价格、型号、关联供应商、信用评级
 - **订单全流程**：创建、修改、状态推进（只能逐级前进），写入前必须人工确认
 - **图表与文档**：26 种图表、Markdown / HTML / CSV / JSON 导出并可下载
-- **记忆**：跨会话记住偏好；**技能**：按需加载，不提前塞满上下文
+- **记忆**：跨会话记住事实与近期经历，FTS 检索；可搜索/修改/删除，无确认队列
+- **技能**：按需加载，不提前塞满上下文
 - **沙箱**：生成的代码在隔离容器里执行
 
 ## 环境要求
@@ -52,7 +53,7 @@ AGENT_DB_SCHEMA=agent_state
 ```
 
 会话、沙箱映射、LangGraph checkpoint、Store 与 artifact 元数据都在 PostgreSQL 的
-`agent_state` schema 中；记忆在 `agent_memory` schema 中。
+`agent_state` schema 中。
 
 产物（outputs）和上传文件（uploads）的唯一持久化存储是 RustFS：
 
@@ -217,8 +218,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   │       ├── graph.py         #   LangGraph Server 图入口（make_lead_agent）
 │   │       ├── checkpointer.py  #   checkpointer 工厂（PostgreSQL / 内存兜底）
 │   │       ├── agent/           #   Agent 装配（build）+ 沙箱引导（bootstrap）
-│   │       ├── middlewares/     #   中间件（phase / 沙箱 / 记忆 / 审批等）
-│   │       ├── memory/          #   三层记忆
+│   │       ├── middlewares/     #   中间件（phase / 沙箱 / 审批等）
 │   │       ├── skills/          #   技能加载与渐进披露
 │   │       ├── backends/        #   Docker 沙箱 + 池维护 + RustFS artifact service
 │   │       ├── tools/           #   自定义工具 + MCP 客户端
@@ -258,11 +258,11 @@ ERP_BASE_URL=http://your-erp-host:8081
 **数据库连不上**
 `docker compose ps` 看 PostgreSQL 是否 healthy；`.env` 里的 `ERP_DB_URL`
 必须指向同一个库（默认 `erp_agent`）。首次启动会自动创建
-`agent_state` / `agent_memory` schema。
+`agent_state` schema。
 
 ## 更多文档
 
-- [架构与实现](docs/ARCHITECTURE.md)：中间件、记忆、工具、API 端点
+- [架构与实现](docs/ARCHITECTURE.md)：中间件、工具、API 端点
 - [Skills 渐进披露](docs/PROGRESSIVE_SKILLS.md)
 - [业务验收记录](evals/business/README.md) 与 [Agent 能力实测](docs/AGENT_LIVE_TESTS_20261023.md)
 

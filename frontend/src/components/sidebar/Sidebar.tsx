@@ -9,7 +9,7 @@ import {
   Server,
 } from "lucide-react";
 import { Conversation } from "@/lib/types";
-import { getMemory, getMemoryReviews } from "@/lib/api";
+import { getMemoryStats } from "@/lib/api";
 import { useMcp } from "@/hooks/useMcp";
 import SearchBox from "./SearchBox";
 import HistoryList from "./HistoryList";
@@ -37,7 +37,6 @@ function NavItem({
   active,
   icon,
   tone = "var(--text-tertiary)",
-  indicator = false,
   onClick,
 }: {
   label: string;
@@ -45,7 +44,6 @@ function NavItem({
   active: boolean;
   icon: React.ReactNode;
   tone?: string;
-  indicator?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -68,12 +66,6 @@ function NavItem({
         }}
       >
         {icon}
-        {indicator && (
-          <span
-            aria-label="有记忆待确认"
-            className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-warning ring-2 ring-surface-subtle"
-          />
-        )}
       </span>
       <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
       <span
@@ -102,9 +94,8 @@ export default function Sidebar({
   onClose,
 }: Props) {
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [mcpOpen, setMcpOpen] = useState(false);
   const [memoryTotal, setMemoryTotal] = useState(0);
-  const [memoryPending, setMemoryPending] = useState(0);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const {
     servers: mcpServers,
     loading: mcpLoading,
@@ -114,29 +105,21 @@ export default function Sidebar({
     toggle: toggleMcp,
   } = useMcp();
 
-  // 资源计数在侧栏就要可见，不能等用户点开弹层才知道有多少
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      getMemory({ limit: 1 }).catch(() => null),
-      getMemoryReviews().catch(() => []),
-    ]).then(([list, reviews]) => {
-      if (cancelled) return;
-      setMemoryTotal(list?.total ?? list?.stats?.total ?? 0);
-      setMemoryPending(reviews.length);
-    });
+    getMemoryStats()
+      .then((stats) => {
+        if (!cancelled) setMemoryTotal(stats.facts + stats.episodes);
+      })
+      .catch(() => null);
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const handleMemoryCounts = useCallback(
-    ({ total, pending }: { total: number; pending: number }) => {
-      setMemoryTotal(total);
-      setMemoryPending(pending);
-    },
-    []
-  );
+  const handleMemoryCounts = useCallback(({ total }: { total: number }) => {
+    setMemoryTotal(total);
+  }, []);
 
   const openMemory = () => {
     setMemoryOpen(true);
@@ -201,18 +184,19 @@ export default function Sidebar({
             <button
               type="button"
               onClick={openMemory}
-              aria-label="记忆"
-              title={`记忆 ${memoryTotal}`}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-[8px] transition-colors ${
+              aria-label="跨会话记忆"
+              title={`跨会话记忆 ${memoryTotal}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-[8px] transition-colors ${
                 memoryOpen
                   ? "border border-hairline bg-surface text-ink shadow-lift"
                   : "text-ink-3 hover:bg-surface/70 hover:text-ink-2"
               }`}
             >
-              <Brain size={18} strokeWidth={1.6} />
-              {memoryPending > 0 && (
-                <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-warning" />
-              )}
+              <Brain
+                size={18}
+                strokeWidth={1.6}
+                style={{ color: "var(--inspect)" }}
+              />
             </button>
             <button
               type="button"
@@ -282,7 +266,6 @@ export default function Sidebar({
             <NavItem
               label="记忆"
               count={memoryTotal}
-              indicator={memoryPending > 0}
               active={memoryOpen}
               icon={<Brain size={16} strokeWidth={1.7} />}
               tone="var(--inspect)"
