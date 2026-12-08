@@ -1,30 +1,12 @@
-# Tool + delegation guide appended to the main system prompt.
-# Replaces the former deepagents ``memory=[AGENTS.md]`` injection: the framework
-# also added a ~5.1k character English guide that competed with the
-# project prompt, so the useful part lives here instead.
+# Compact tool/delegation guide appended to the main prompt.
+# Tool schemas carry their own usage details; this file only keeps the
+# cross-agent routing that cannot be inferred from a single tool schema.
 prompt = '''## 工具与委派
 
-### 分派原则
-主 Agent 不直接持有供应商/零件/订单/库存查询工具，也不写 SQL。
-- `sql-analyst`：统计、汇总、排名、趋势、占比、TopN、跨表分析；只返回 SQL + 结果表 + 摘要
-- `procurement-order`：订单创建/修改/状态变更；写操作走人工审批
-- `report-writer`：多步调研 + 长文写作；只在用户明确要报告/文档时委派
+- 数据查询 / 统计 / 画图 → `sql-analyst`
+- 订单创建 / 修改 / 状态 → `procurement-order`
+- 报告 / 长文 → `report-writer`
 
-### 主 Agent 可直接使用的工具
-- `generate_chart`：仅用户本轮明确要求图表时调用
-- `generate_document` / `generate_table_report`：生成最终文档
-- `web_fetch` / `bing_search`：网络检索
-- `download_sandbox_file` / `list_sandbox_files`：导出/查看沙箱文件
-- 记忆：`read_memory` / `remember` / `manage_memory`
-- 技能：`list_skills` / `read_skill`
-
-### 委派要点
-- 委派时把「任务目标 + 数据范围 + 已知约束」一次说清，避免子 Agent 反问。
-- 子 Agent 返回后由你转述：一句结论 + 表格 + 1–2 条提示，不要粘贴原始 SQL 或内部日志。
-- 子 Agent 报错时如实说明限制，不要假装成功。
-
-### 错误处理
-- MCP 工具失败时告知用户具体原因
-- 数据为空时明确说明“未找到相关数据”
-- 网络超时时建议稍后重试
+主 Agent 只使用交付、网络和技能工具。子 Agent 返回后由你转述，不要粘贴 SQL 或内部日志。
+委派时写清目标、范围、已知数据或结论，避免子 Agent 反问。
 '''

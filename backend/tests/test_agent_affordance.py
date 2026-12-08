@@ -19,29 +19,32 @@ from erpflow.skills import SLOT, ProgressiveSkillsMiddleware, SkillCatalog
 
 # ---------------------------------------------------------------- 提示词
 
-def test_main_prompt_gates_chart_and_report_on_explicit_request():
+def test_main_prompt_is_a_thin_routing_contract():
     main = get_prompt("agent/main")
 
-    # “趋势”只表示要数据，不能当成图表触发词（这是用户报障的原话）。
-    assert "趋势图" not in main
-    assert "不代表要图" in main
+    # 身份废话、用户信息、强制 Harness 流程、Markdown 手册都不再进主 prompt。
+    assert "Harness Engineering" not in main
+    assert "{user_id}" not in main
+    assert "{username}" not in main
+    assert "Markdown 输出规范" not in main
+    assert "必须严格遵守" not in main
 
-    # 图表 / 报告都必须有“本轮明确要求”这个前提。
-    assert "明确说出图表动作" in main
-    assert "明确要求“报告" in main
+    # 只保留路由与交付契约。
+    assert "sql-analyst" in main
+    assert "procurement-order" in main
+    assert "report-writer" in main
+    assert "只做用户本轮要求的事" in main
+    assert len(main) < 700
 
-    # 偏好只影响样式。
-    assert "偏好只影响样式" in main
 
-
-def test_tooling_prompt_replaces_framework_memory_guide():
+def test_tooling_prompt_only_keeps_cross_agent_routing():
     tooling = get_prompt("agent/tooling")
     assert "sql-analyst" in tooling
     assert "report-writer" in tooling
-    # 图表在工具清单里明确标注“仅用户本轮明确要求”。
-    assert "仅用户本轮明确要求图表时调用" in tooling
-    # 不再依赖 deepagents 的 5.1k 字符英文记忆指南。
-    assert "edit_file" not in tooling
+    # 画图归 sql-analyst，主 Agent 不再直接持有 generate_chart。
+    assert "画图" in tooling
+    assert "generate_chart" not in tooling
+    assert len(tooling) < 300
 
 
 def test_chart_tool_description_requires_explicit_request():
@@ -105,8 +108,8 @@ def test_report_writer_registered_for_long_form_work():
     names = {tool.name for tool in writer["tools"]}
     assert "run_readonly_sql" in names
     assert "generate_document" in names
-    # 报告 Agent 不画图、不写订单。
-    assert "generate_chart" not in names
+    # 报告 Agent 也可以按需画图，但不写订单。
+    assert "generate_chart" in names
     assert not any(name.startswith("order_") for name in names)
     # 长文写作需要完整模型，不固定成 non_thinking。
     assert "model" not in writer
@@ -246,7 +249,8 @@ def test_write_todos_tool_matches_the_prompt_contract():
 
     assert [tool.name for tool in TodoListMiddleware().tools] == ["write_todos"]
     assert "TodoListMiddleware" in inspect.getsource(build_module.create_main_agent)
-    assert "write_todos" in get_prompt("agent/main")
+    # 规划是可选的，不再写进主 prompt 强制模型执行。
+    assert "write_todos" not in get_prompt("agent/main")
 
 
 # ---------------------------------------------------------------- 子 Agent 硬上限
@@ -264,7 +268,7 @@ def test_subagent_runtime_limits_are_hard_stops():
 
     from erpflow.agent.build import _apply_subagent_limits
 
-    expected = {"sql-analyst": (8, 10), "report-writer": (12, 16)}
+    expected = {"sql-analyst": (10, 12), "report-writer": (12, 16)}
     for name, (tool_limit, model_limit) in expected.items():
         spec = {"name": name}
         assert _apply_subagent_limits(spec) is True
@@ -288,3 +292,74 @@ def test_sql_analyst_prompt_does_not_duplicate_runtime_limits():
     prompt = get_prompt("subagents/sql-analyst")
     assert "最多重试 2 次" not in prompt
     assert "没有聚合的明细查询要加" not in prompt
+
+
+# ---------------------------------------------------------------- final format
+
+def _format_request(messages):
+    from dataclasses import dataclass
+
+    from langchain_core.messages import SystemMessage
+
+    @dataclass
+    class _Request:
+        state: dict
+        system_message: SystemMessage
+
+    return _Request(state={"messages": messages}, system_message=SystemMessage(content="BASE"))
+
+
+def test_final_format_only_injected_after_tool_result():
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from erpflow.middlewares.final_format import FINAL_FORMAT, FinalFormatMiddleware
+
+    middleware = FinalFormatMiddleware()
+    human = _format_request([HumanMessage(content="hi")])
+    assert middleware.wrap_model_call(human, lambda request: request).system_message.text == "BASE"
+
+    tool = _format_request([ToolMessage(content="rows", tool_call_id="call-1")])
+    injected = middleware.wrap_model_call(tool, lambda request: request)
+    assert FINAL_FORMAT in injected.system_message.text
+
+    # 同一轮多次模型调用不能重复堆叠。
+    again = middleware.wrap_model_call(injected, lambda request: request)
+    assert again.system_message.text.count(FINAL_FORMAT) == 1
+
+
+def test_main_tool_selector_excludes_chart_and_shell_tools():
+    from types import SimpleNamespace
+
+    from erpflow.agent.build import _select_main_tools
+
+    names = [
+        "generate_chart",
+        "generate_document",
+        "read_file",
+        "execute",
+        "write_file",
+        "web_fetch",
+        "bing_search",
+        "read_skill",
+    ]
+    selected = {
+        tool.name
+        for tool in _select_main_tools([SimpleNamespace(name=name) for name in names])
+    }
+    assert "generate_chart" not in selected
+    assert "execute" not in selected
+    assert "write_file" not in selected
+    assert {"generate_document", "web_fetch", "bing_search", "read_skill"} <= selected
+
+
+def test_sql_analyst_owns_the_chart_tool():
+    """画图归数据 Agent：数据在它手里，不需要再传给另一个子 Agent。"""
+    from erpflow.data import get_data_source, get_semantic_catalog
+    from erpflow.subagents.loader import load_subagent_configs, resolve_subagent_tools
+    from erpflow.tools.chart_generator import generate_chart
+    from erpflow.tools.data_tools import build_data_tools
+
+    tools = build_data_tools(get_data_source(), get_semantic_catalog()) + [generate_chart]
+    specs = resolve_subagent_tools(load_subagent_configs(), tools)
+    sql = next(spec for spec in specs if spec["name"] == "sql-analyst")
+    assert "generate_chart" in {tool.name for tool in sql["tools"]}

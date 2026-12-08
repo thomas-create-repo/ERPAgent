@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, LocalShellBackend, StoreBackend
+from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     TodoListMiddleware,
@@ -42,7 +43,6 @@ if TYPE_CHECKING:
 # ERP 查询与 SQL 都下沉到子 Agent，避免主上下文携带 30+ 个工具 schema。
 _MAIN_TOOL_ALLOWLIST = frozenset(
     {
-        "generate_chart",
         "generate_document",
         "generate_table_report",
         "download_sandbox_file",
@@ -61,7 +61,7 @@ _SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
 # 传进子 Agent，一次 SQL 错误曾在 sql-analyst 内部放大成 96 次工具调用。
 # exit_behavior="end" 是关键：默认的 "continue" 只拦工具，模型还会继续。
 _SUBAGENT_LIMITS = {
-    "sql-analyst": (8, 10),
+    "sql-analyst": (10, 12),
     "report-writer": (12, 16),
 }
 
@@ -274,7 +274,7 @@ def create_main_agent(
     )
 
     # ===== 4. 加载子Agent配置 =====
-    from ..subagents.loader import get_delegation_context_prompt, load_subagent_configs, resolve_subagent_tools
+    from ..subagents.loader import load_subagent_configs, resolve_subagent_tools
     subagent_configs = load_subagent_configs()
     if data_catalog is None:
         # 数据源不可用时不要留下一个没有工具的空 sql-analyst。
@@ -290,7 +290,8 @@ def create_main_agent(
     skill_subagents = []
     for spec in subagents:
         if spec["name"] == "sql-analyst":
-            spec["model"] = get_llm(thinking=False, max_tokens=1024)
+            # 画图时结果表要转成 JSON 作为工具参数，1024 容易截断。
+            spec["model"] = get_llm(thinking=False, max_tokens=2048)
             if data_catalog is not None and SqlContextMiddleware is not None:
                 spec.setdefault("middleware", []).append(
                     SqlContextMiddleware(data_catalog, data_retriever)
@@ -307,13 +308,12 @@ def create_main_agent(
         else:
             skill_subagents.append(spec)
     attach_to_subagents(skill_subagents, skill_catalog, skill_read_tools)
-    # 生成委派上下文协议（注入主 Agent 提示词）
-    delegation_prompt = get_delegation_context_prompt(subagent_configs)
 
     # ===== 5. 组装中间件栈 =====
     # 自定义中间件
     # Harness 阶段状态机（仅 phase / plan，不做结果审查）
     from ..middlewares.artifact_flush import ArtifactFlushMiddleware
+    from ..middlewares.final_format import FinalFormatMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
     from ..middlewares.phase import HarnessPhaseMiddleware
     from ..middlewares.runtime_binding import RuntimeBindingMiddleware
@@ -367,6 +367,17 @@ def create_main_agent(
         user_skills_restore_middleware.restore_now()
 
     middlewares = [
+        # Replace the framework default so the main agent only sees read_file.
+        # Keeping execute/write/edit/delete/grep/glob would add ~8k chars of
+        # tool schema and expose the virtual->host shell routing prompt.
+        FilesystemMiddleware(
+            backend=composite_backend,
+            system_prompt="",
+            tools=["read_file"],
+        ),
+        # Final Markdown rules are injected only on the synthesis call after a
+        # tool result; simple answers never pay for them.
+        FinalFormatMiddleware(),
         # --- 自定义中间件 ---
         # 必须最外层：先绑定本 run 的 user/store/sandbox，内层工具和子 Agent 才能取到。
         RuntimeBindingMiddleware(
@@ -382,10 +393,12 @@ def create_main_agent(
             check_interval=SANDBOX_HEALTH_CHECK_INTERVAL_SECONDS,
         ),                                                            # 1. 沙箱健康检查 + 重建
         ArtifactFlushMiddleware(user_id=user_context.user_id),        # 1.5 每轮结束补传 outputs
-        # deepagents 只在匹配到 harness profile 时才装 TodoListMiddleware；
-        # 本项目用自定义 DeepSeek 模型，不装的话主提示词里的 write_todos
-        # 并不存在，HarnessPhaseMiddleware 的 plan/phase 也永远拿不到 todos。
-        TodoListMiddleware(),                                         # 2. write_todos（前端 plan 依赖）
+        # 规划是可选工具，不是强制流程：保留 todo 状态给前端 plan/phase，
+        # 但不把默认的 1.4k system prompt + 3.9k tool description 塞进每轮。
+        TodoListMiddleware(
+            system_prompt="复杂多步任务用 write_todos 维护计划；简单任务不用。",
+            tool_description="创建/更新任务清单；复杂多步任务使用，不要并行调用。",
+        ),                                                            # 2. write_todos（前端 plan 依赖）
         HarnessPhaseMiddleware(),                                     # 2.5 阶段状态机（不审查）
         OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
         *memory_before,
@@ -408,19 +421,11 @@ def create_main_agent(
     system_prompt = system_prompt.replace(
         MEMORY_SLOT, MEMORY_SLOT if memory_repo is not None else ""
     )
-    for _key, _val in (
-        ("user_id", user_context.user_id),
-        ("username", user_context.username),
-    ):
-        system_prompt = system_prompt.replace("{" + _key + "}", str(_val))
     # 工具/委派手册：原来是 deepagents ``memory=[AGENTS.md]``，会额外注入
     # ~5.1k 字符的英文指南。
     system_prompt += "\n" + get_prompt("agent/tooling")
     if memory_repo is not None:
         system_prompt += "\n" + get_prompt("agent/memory_usage")
-    # 注入子Agent委派上下文协议
-    if delegation_prompt:
-        system_prompt += delegation_prompt
 
     # ===== 6.5 仅注入动态目录占位符，正文/资源由只读工具按需返回 =====
     system_prompt += "\n" + SLOT

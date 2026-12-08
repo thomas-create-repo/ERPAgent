@@ -20,12 +20,6 @@ tools:
 context_protocol:
   # 主Agent → 子Agent：委派任务时附带的上下文
   input_context:
-    - field: user_id
-      description: 当前操作用户ID
-      required: true
-    - field: username
-      description: 用户姓名（用于订单创建人字段）
-      required: true
     - field: task_objective
       description: 订单操作目标（如"创建采购订单"、"修改订单数量"）
       required: true

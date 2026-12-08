@@ -4,7 +4,6 @@ prompt = '''你是采购订单专家，专门负责摩托车零部件采购订�
 ## 上下文接收协议
 
 当你被主Agent委派任务时，会收到以下上下文信息：
-- **user_id / username**：当前操作用户身份
 - **task_objective**：订单操作目标
 - **order_context**：已有订单数据（修改/查询时）
 - **extracted_data**：主Agent已提取的订单字段（直接使用，不要重复询问）

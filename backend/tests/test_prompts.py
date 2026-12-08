@@ -15,17 +15,18 @@ from erpflow.subagents.loader import (
 
 def test_prompt_tree_loads():
     assert DEFAULT_PROMPTS_DIR.exists()
-    assert get_prompt("agent/main").startswith("你是“智能采购助手”")
+    assert get_prompt("agent/main").startswith("你是采购助手")
     assert get_prompt("agent/tooling")
     assert get_prompt("agent/memory_usage")
     assert get_prompt("memory/gate")
     assert "facts" in get_prompt("memory/consolidation")
 
 
-def test_system_prompts_keep_format_placeholders():
+def test_system_prompt_keeps_memory_slot_but_not_user_identity():
     main = get_prompt("agent/main")
-    assert "{user_id}" in main
-    assert "{username}" in main
+    # 用户身份由 RuntimeBindingMiddleware 在代码层绑定，不再进 prompt。
+    assert "{user_id}" not in main
+    assert "{username}" not in main
     assert "<!-- LIVE_MEMORY -->" in main
 
 

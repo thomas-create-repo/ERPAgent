@@ -1,9 +1,9 @@
 name: sql-analyst
 description: >
-  数据查询专家。触发词：统计、汇总、排名、趋势、同比、环比、占比、
-  多少、TopN、对比、跨表分析。只负责把自然语言问题转成只读 SQL，
-  执行并返回结果表；不生成图表，不写订单，不做网络搜索。
-  如果用户要图，由主 Agent 在拿到数据后再调用 generate_chart。
+  数据查询与图表专家。触发词：统计、汇总、排名、趋势、同比、环比、占比、
+  多少、TopN、对比、跨表分析、画图、可视化、柱状图、折线图、饼图。
+  负责把自然语言问题转成只读 SQL，执行并返回结果表；用户本轮明确要图时，
+  在查完数据后直接调用 generate_chart 返回图片。不写订单，不做网络搜索。
 
 model: non_thinking
 
@@ -13,6 +13,7 @@ tools:
   - list_tables
   - describe_table
   - run_readonly_sql
+  - generate_chart
 
 context_protocol:
   input_context:
