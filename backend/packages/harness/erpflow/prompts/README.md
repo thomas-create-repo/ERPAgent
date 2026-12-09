@@ -18,6 +18,7 @@ prompts/
     ├── sql-analyst.toml       # NL2SQL 子 Agent（只查询，不画图）
     ├── report-writer.toml     # 多步调研 + 长文写作（只读，不画图）
     ├── procurement-order.toml
+    ├── procurement-lifecycle.toml  # 请购 / RFQ / 收货 / 质检 / 退货
     ├── output_contract.toml   # output-contract fragments
     └── delegation.toml        # delegation-context fragments
 ```

@@ -3,9 +3,10 @@
 # cross-agent routing that cannot be inferred from a single tool schema.
 prompt = '''## 工具与委派
 
-- 数据查询 / 统计 / 画图 → `sql-analyst`
-- 订单创建 / 修改 / 状态 → `procurement-order`
-- 报告 / 长文 → `report-writer`
+- 数据 / 统计 / 画图 → `sql-analyst`
+- 订单 → `procurement-order`
+- 请购 / RFQ / 收货 / 质检 / 退货 → `procurement-lifecycle`
+- 报告 → `report-writer`
 
 主 Agent 只使用交付、网络和技能工具。子 Agent 返回后由你转述，不要粘贴 SQL 或内部日志。
 委派时写清目标、范围、已知数据或结论，避免子 Agent 反问。

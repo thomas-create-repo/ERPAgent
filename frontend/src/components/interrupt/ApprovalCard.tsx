@@ -17,6 +17,16 @@ const TITLES: Record<string, string> = {
   order_create: "创建采购订单",
   order_update: "修改采购订单",
   order_update_status: "订单状态变更",
+  requisition_create: "创建采购请购单",
+  requisition_update_status: "请购状态变更",
+  rfq_create: "创建询价单",
+  rfq_record_quote: "登记供应商报价",
+  rfq_award: "RFQ 授标",
+  receipt_create: "创建收货单",
+  receipt_post: "收货过账",
+  inspection_create: "登记质检结果",
+  return_create: "创建采购退货单",
+  return_update_status: "退货状态变更",
 };
 
 /** 后端会带标签，这里留一份兜底，避免多一次往返才看得懂 */

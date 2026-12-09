@@ -30,10 +30,11 @@ version: 2.0.0
 
 | 报告 | 主表 | 关键指标 |
 |---|---|---|
-| 供应商季度评估 | suppliers / parts / orders | 采购额、SKU 数、信用评级、准时率 |
-| 库存周转分析 | inventory / parts | 在库金额、预警 SKU、周转天数 |
-| 采购成本分析 | orders / order_detail | 月度金额、均价、同比/环比 |
-| 订单执行情况 | orders | 状态分布、超期订单、平均金额 |
+| 供应商季度评估 | suppliers / supplier_performance / supplier_quotes | 采购额、SKU 数、信用评级、准时率、质量合格率、报价价差 |
+| 库存周转分析 | inventory / warehouses / parts | 分仓在库金额、预警 SKU、预留/在途、周转天数 |
+| 采购成本分析 | purchase_orders / purchase_order_lines / supplier_quotes | 月度金额、均价、同比/环比、有效报价偏差 |
+| 订单执行情况 | purchase_orders / goods_receipts / quality_inspections | 生命周期分布、部分收货、超期、质检不合格 |
+| 车型 BOM 成本 | vehicles / bom / parts / supplier_quotes | 单车成本、关键件、缺料影响 |
 
 ## 写作要求
 

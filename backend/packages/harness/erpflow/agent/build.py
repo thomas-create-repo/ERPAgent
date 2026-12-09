@@ -66,6 +66,7 @@ _SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
 _SUBAGENT_LIMITS = {
     "sql-analyst": (10, 12),
     "report-writer": (12, 16),
+    "procurement-lifecycle": (16, 18),
 }
 
 
@@ -321,6 +322,7 @@ def create_main_agent(
                 )
             skill_subagents.append(spec)
         else:
+            _apply_subagent_limits(spec)
             skill_subagents.append(spec)
     attach_to_subagents(skill_subagents, skill_catalog, skill_read_tools)
 

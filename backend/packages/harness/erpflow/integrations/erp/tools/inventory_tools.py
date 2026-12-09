@@ -35,7 +35,7 @@ def register_inventory_tools(mcp: FastMCP):
             current: 当前页码，默认1
             size: 每页大小，默认10
             part_name: 零件名称（可选，模糊匹配）
-            warehouse_location: 仓库位置（可选）
+            warehouse_location: 仓库编码（可选），例如 WH-01
 
         Returns:
             分页库存数据JSON，包含 currentQuantity, safetyStock, warehouseLocation, partDetail
@@ -70,7 +70,7 @@ def register_inventory_tools(mcp: FastMCP):
         Args:
             part_id: 零件ID（必填）.
             quantity: 入库数量（必填，>0）
-            warehouse_location: 仓库位置（可选）
+            warehouse_location: 仓库编码（可选），例如 WH-01
 
         Returns:
             操作结果JSON

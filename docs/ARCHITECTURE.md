@@ -17,7 +17,7 @@ Gateway (FastAPI :8000)         ← uv run python -m app.gateway.app
   │  repositories/：conversations（会话/消息/追踪）
   │  ⚠️ 当前仍以进程内方式装配 Agent（agent_session）；切 langgraph-sdk 是迁移剩余项
 ERP 后端 (:8081)
-  │  仓库自带 Mock（FastAPI + PostgreSQL），实现 23 个业务接口
+  │  仓库自带 Mock（FastAPI + PostgreSQL），实现 23 个基础接口 + 生命周期接口
   └ 也可以改 ERP_BASE_URL 指向真实 Java ERP
 ```
 
@@ -54,8 +54,9 @@ ERP 后端 (:8081)
 ## 4. 工具与 DataAgent
 
 - **主 Agent 只保留编排/展示工具**：chart_generator（26 种图表，**仅用户本轮明确要求时**）、web_fetch、install_skill、list_user_skills、download_sandbox_file、list_sandbox_files、generate_document、generate_table_report、技能读取、bing_search
-- **23 个 ERP 工具**（MCP，默认进程内）：只给子 Agent，不注册到主 Agent
+- **49 个 ERP 工具**（MCP，默认进程内）：只给子 Agent，不注册到主 Agent
   - `procurement-order`：订单创建/修改/状态 + 零件/供应商查询
+  - `procurement-lifecycle`：请购、RFQ、报价比较、收货、质检、退货、多仓库存、库存流水、BOM 缺料
   - `sql-analyst`：只读数据工具
   - `report-writer`：多步调研 + 长文写作，只读（不写订单、不画图）
 - **产物自导出**：`generate_chart` / `generate_document` 在 outputs 已挂载时直接上传 RustFS
@@ -67,7 +68,7 @@ ERP 后端 (:8081)
   - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制；
     执行时用 `no_parameters=True`（避免 `%` 被 DBAPI 当占位符），并拒绝
     `:name` / `%(name)s` / `$1` 绑定参数（DataAgent 只执行自包含 SQL）
-  - `sql-analyst` / `report-writer` 子 Agent 带 `ToolCallLimit` + `ModelCallLimit`
+  - `sql-analyst` / `report-writer` / `procurement-lifecycle` 子 Agent 带 `ToolCallLimit` + `ModelCallLimit`
     硬上限，`exit_behavior="end"`；主 Agent 的 limit 不会自动传进子 Agent
   - Qdrant（可选）：只做 schema/示例检索，不参与 SQL 执行
   - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；

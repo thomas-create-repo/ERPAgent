@@ -17,4 +17,13 @@ version: 1.0.0
 4. **呆滞料识别**: 识别长期未消耗的库存项
 
 ## 使用方式
-调用 inventory_warning 获取预警数据，结合 order_statistics 分析消耗趋势。
+
+库存是「零件 × 仓库」粒度，分析时先明确口径：
+
+- 单仓预警：`inventory.on_hand < inventory.safety_stock`，按 `warehouse_id` 分组
+- 零件总库存：按 `part_id` 汇总 `on_hand`、`reserved`、`in_transit`
+- 补货建议：`reorder_point`、`safety_stock`、供应商 `lead_time_days` 和未结采购单
+- 消耗趋势：`stock_movements` 的 `outbound/receipt/return`，或 `purchase_order_lines` 的历史采购
+- 呆滞料：长期无 `outbound` 流水且有在库的零件
+
+数据查询委派给 `sql-analyst`；单点预警可调用 `inventory_warning` / `inventory_by_warehouse`。

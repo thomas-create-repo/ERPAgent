@@ -114,12 +114,22 @@ class TracingSettings(BaseModel):
 
 
 def _interrupt_policy() -> dict:
-    """HITL 中断策略：只有订单写操作允许"改参数再提交"。"""
+    """HITL 中断策略：订单与采购生命周期写操作都需要确认。"""
     return {
         "order_create": {"allowed_decisions": ["approve", "reject", "edit"]},
         "order_update": {"allowed_decisions": ["approve", "reject", "edit"]},
         # 状态变更只带 id 和目标状态，改参数没有意义
         "order_update_status": {"allowed_decisions": ["approve", "reject"]},
+        "requisition_create": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "requisition_update_status": {"allowed_decisions": ["approve", "reject"]},
+        "rfq_create": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "rfq_record_quote": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "rfq_award": {"allowed_decisions": ["approve", "reject"]},
+        "receipt_create": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "receipt_post": {"allowed_decisions": ["approve", "reject"]},
+        "inspection_create": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "return_create": {"allowed_decisions": ["approve", "reject", "edit"]},
+        "return_update_status": {"allowed_decisions": ["approve", "reject"]},
     }
 
 

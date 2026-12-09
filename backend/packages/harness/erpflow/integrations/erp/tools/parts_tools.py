@@ -27,10 +27,10 @@ def register_parts_tools(mcp: FastMCP):
 
     @mcp.tool()
     async def part_search(name: str) -> str:
-        """根据名称关键字搜索零部件。
+        """根据名称或编码关键字搜索零部件。
 
         Args:
-            name: 零件名称关键字，例如"火花塞"、"刹车片"、"滤芯"
+            name: 零件名称或编码关键字，例如"火花塞"、"刹车片"、"P-0104"
 
         Returns:
             匹配的零部件列表JSON

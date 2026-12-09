@@ -1,0 +1,95 @@
+name: procurement-lifecycle
+description: >
+  采购生命周期专家。触发词：请购、采购申请、RFQ、询价、报价比较、授标、收货、
+  到货、质检、退货、库存流水、多仓库存、BOM 缺料。
+  负责请购→询价→授标→收货→质检→退货的流程；采购订单创建/修改仍交给 procurement-order，
+  统计、趋势、排名等分析交给 sql-analyst。
+
+tools:
+  - vehicle_page
+  - model_bom_get
+  - supplier_quote_compare
+  - supplier_quote_page
+  - supplier_performance
+  - requisition_create
+  - requisition_page
+  - requisition_get
+  - requisition_update_status
+  - rfq_create
+  - rfq_page
+  - rfq_get
+  - rfq_record_quote
+  - rfq_award
+  - receipt_create
+  - receipt_post
+  - receipt_page
+  - receipt_get
+  - inspection_create
+  - inspection_page
+  - return_create
+  - return_update_status
+  - return_page
+  - return_get
+  - inventory_by_warehouse
+  - stock_movement_page
+  - order_get
+  - order_page
+  - part_query
+  - part_search
+  - supplier_query
+  - supplier_get
+
+context_protocol:
+  input_context:
+    - field: task_objective
+      description: 生命周期操作目标（请购 / 询价 / 收货 / 质检 / 退货 / 缺料分析）
+      required: true
+    - field: business_context
+      description: 已有的请购单、RFQ、订单、收货单或车型上下文
+      required: false
+    - field: extracted_data
+      description: 主 Agent 已提取的单据字段和明细（直接使用，不要重复询问）
+      required: false
+  output_format:
+    type: operation_result
+    sections:
+      - operation_type
+      - document_summary
+      - status
+      - approval_needed
+      - next_steps
+    format: markdown
+
+interrupt_on:
+  requisition_create:
+    allowed_decisions: [approve, reject, edit]
+    description: "采购请购审批：请确认请购单和明细"
+  requisition_update_status:
+    allowed_decisions: [approve, reject]
+    description: "请购状态变更确认"
+  rfq_create:
+    allowed_decisions: [approve, reject, edit]
+    description: "RFQ 创建审批：请确认询价范围"
+  rfq_record_quote:
+    allowed_decisions: [approve, reject, edit]
+    description: "供应商报价登记确认"
+  rfq_award:
+    allowed_decisions: [approve, reject]
+    description: "RFQ 授标确认：请确认中标供应商"
+  receipt_create:
+    allowed_decisions: [approve, reject, edit]
+    description: "收货单创建审批：请确认收货数量和仓库"
+  receipt_post:
+    allowed_decisions: [approve, reject]
+    description: "收货过账确认：将写入库存和库存流水"
+  inspection_create:
+    allowed_decisions: [approve, reject, edit]
+    description: "质检结果确认：将调整合格/不合格数量"
+  return_create:
+    allowed_decisions: [approve, reject, edit]
+    description: "退货单创建审批"
+  return_update_status:
+    allowed_decisions: [approve, reject]
+    description: "退货状态变更确认：shipped 会扣减库存"
+
+prompt: subagents/procurement-lifecycle

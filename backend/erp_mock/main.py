@@ -1,10 +1,7 @@
 """ERP 后端服务：FastAPI + PostgreSQL
 
-提供 Agent/MCP 工具所需的 23 个 HTTP 接口（供应商/零部件/订单/库存）。
+提供供应商、零部件、订单、库存的 HTTP 接口。
 默认监听 0.0.0.0:8081（与 .env 的 ERP_BASE_URL 对应）。
-
-启动：
-    uv run uvicorn erp_mock.main:app --host 0.0.0.0 --port 8081
 """
 from __future__ import annotations
 
@@ -16,6 +13,7 @@ from datetime import datetime
 from fastapi import Body, FastAPI, HTTPException
 from sqlalchemy import text
 
+from .api_lifecycle import router as lifecycle_router
 from .db import get_engine, init_db, one, rows
 
 ERP_HOST = os.getenv("ERP_HOST", "0.0.0.0")
@@ -81,25 +79,61 @@ def _get_part(part_id: int) -> dict:
 
 # ---------- 订单 ----------
 ORDER_SELECT = """
-SELECT id, order_number AS "orderNumber", total_amount AS "totalAmount", status,
-       remark, order_time AS "orderTime"
-FROM orders
+SELECT o.id, o.po_number AS "orderNumber", o.total_amount AS "totalAmount",
+       CASE o.status
+           WHEN 'draft' THEN 0
+           WHEN 'pending' THEN 0
+           WHEN 'cancelled' THEN 0
+           WHEN 'approved' THEN 1
+           WHEN 'sent' THEN 2
+           WHEN 'partially_received' THEN 3
+           WHEN 'received' THEN 3
+           WHEN 'inspected' THEN 3
+           WHEN 'returned' THEN 3
+           WHEN 'closed' THEN 4
+           ELSE 0
+       END AS status,
+       o.status AS "lifecycleStatus",
+       o.remark, o.order_time AS "orderTime",
+       o.supplier_id AS "supplierId", o.expected_date AS "expectedDate"
+FROM purchase_orders o
 """
 
 DETAIL_SELECT = """
 SELECT d.id, d.part_id AS "partId", p.part_code AS "partCode", p.name AS "partName",
        d.quantity, d.unit_price AS "unitPrice", d.remark
-FROM order_detail d
+FROM purchase_order_lines d
 LEFT JOIN parts p ON p.id = d.part_id
-WHERE d.order_id = :oid
-ORDER BY d.id
+WHERE d.po_id = :oid
+ORDER BY d.line_no, d.id
 """
+
+LEGACY_TO_STATUS = {
+    0: "pending",
+    1: "approved",
+    2: "sent",
+    3: "received",
+    4: "closed",
+}
+
+STATUS_TO_LEGACY = {
+    "draft": 0,
+    "pending": 0,
+    "cancelled": 0,
+    "approved": 1,
+    "sent": 2,
+    "partially_received": 3,
+    "received": 3,
+    "inspected": 3,
+    "returned": 3,
+    "closed": 4,
+}
 
 
 def _get_order(order_id: int) -> dict:
     engine = get_engine()
     with engine.connect() as conn:
-        order = one(conn.execute(text(ORDER_SELECT + " WHERE id = :id"), {"id": order_id}))
+        order = one(conn.execute(text(ORDER_SELECT + " WHERE o.id = :id"), {"id": order_id}))
         if not order:
             raise HTTPException(status_code=404, detail=f"订单不存在: {order_id}")
         order["orderDetail"] = rows(conn.execute(text(DETAIL_SELECT), {"oid": order_id}))
@@ -113,41 +147,51 @@ def _write_order(order_id: int | None, body: dict) -> dict:
     total = body.get("totalAmount")
     if total is None:
         total = sum(float(d.get("quantity", 0)) * float(d.get("unitPrice", 0)) for d in details)
-    status = body.get("status", 0)
+    status = LEGACY_TO_STATUS.get(body.get("status", 0), "pending")
     remark = body.get("remark")
 
     engine = get_engine()
     with engine.begin() as conn:
         if order_id is None:
-            order_number = body.get("orderNumber")
-            if not order_number:
+            po_number = body.get("orderNumber")
+            if not po_number:
                 raise HTTPException(status_code=400, detail="orderNumber 必填")
             order_id = conn.execute(
                 text(
-                    "INSERT INTO orders (order_number,total_amount,status,remark) "
-                    "VALUES (:on,:ta,:st,:rm) RETURNING id"
+                    "INSERT INTO purchase_orders (po_number,total_amount,status,remark) "
+                    "VALUES (:no,:ta,:st,:rm) RETURNING id"
                 ),
-                {"on": order_number, "ta": total, "st": status, "rm": remark},
+                {"no": po_number, "ta": total, "st": status, "rm": remark},
             ).scalar_one()
         else:
+            has_receipts = conn.execute(
+                text("SELECT EXISTS (SELECT 1 FROM goods_receipts WHERE po_id=:id)"),
+                {"id": order_id},
+            ).scalar_one()
+            if has_receipts:
+                raise HTTPException(status_code=400, detail="订单已有收货记录，不能修改明细")
             conn.execute(
                 text(
-                    "UPDATE orders SET total_amount=:ta, status=:st, remark=:rm,"
-                    " order_number=COALESCE(:on, order_number) WHERE id=:id"
+                    "UPDATE purchase_orders SET total_amount=:ta, status=:st,"
+                    " remark=:rm, po_number=COALESCE(:no, po_number) WHERE id=:id"
                 ),
                 {"id": order_id, "ta": total, "st": status, "rm": remark,
-                 "on": body.get("orderNumber")},
+                 "no": body.get("orderNumber")},
             )
-            conn.execute(text("DELETE FROM order_detail WHERE order_id=:id"), {"id": order_id})
+            conn.execute(
+                text("DELETE FROM purchase_order_lines WHERE po_id=:id"), {"id": order_id}
+            )
 
-        for d in details:
+        for line_no, d in enumerate(details, start=1):
             conn.execute(
                 text(
-                    "INSERT INTO order_detail (order_id,part_id,quantity,unit_price,remark) "
-                    "VALUES (:oid,:pid,:q,:up,:rm)"
+                    "INSERT INTO purchase_order_lines"
+                    " (po_id,line_no,part_id,quantity,unit_price,remark) "
+                    "VALUES (:oid,:ln,:pid,:q,:up,:rm)"
                 ),
                 {
                     "oid": order_id,
+                    "ln": line_no,
                     "pid": d.get("partId"),
                     "q": d.get("quantity", 0),
                     "up": d.get("unitPrice", 0),
@@ -159,12 +203,22 @@ def _write_order(order_id: int | None, body: dict) -> dict:
 
 # ---------- 库存 ----------
 INVENTORY_BASE = """
-SELECT i.id, i.part_id AS "partId", i.current_quantity AS "currentQuantity",
-       i.safety_stock AS "safetyStock", i.warehouse_location AS "warehouseLocation",
+SELECT p.id AS id, p.id AS "partId",
+       COALESCE(SUM(i.on_hand), 0) AS "currentQuantity",
+       COALESCE(SUM(i.safety_stock), 0) AS "safetyStock",
+       COALESCE((
+           SELECT w.warehouse_code
+           FROM inventory x
+           JOIN warehouses w ON w.id = x.warehouse_id
+           WHERE x.part_id = p.id
+           ORDER BY x.on_hand DESC, x.id
+           LIMIT 1
+       ), 'WH-01') AS "warehouseLocation",
        p.part_code AS "partCode", p.name AS "partName", p.category,
        p.purchase_price AS "purchasePrice", p.unit
-FROM inventory i
-LEFT JOIN parts p ON p.id = i.part_id
+FROM parts p
+LEFT JOIN inventory i ON i.part_id = p.id
+GROUP BY p.id
 """
 
 
@@ -192,6 +246,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ERP Backend (Mock)", version="1.0.0", lifespan=lifespan)
+app.include_router(lifecycle_router)
 
 
 @app.get("/health")
@@ -281,7 +336,11 @@ def part_search(name: str | None = None):
     with get_engine().connect() as conn:
         data = rows(
             conn.execute(
-                text(PART_SELECT + " WHERE (:name IS NULL OR name ILIKE :kw) ORDER BY id"),
+                text(
+                    PART_SELECT
+                    + " WHERE (:name IS NULL OR name ILIKE :kw OR part_code ILIKE :kw)"
+                    + " ORDER BY id"
+                ),
                 {"name": name, "kw": f"%{name}%"},
             )
         )
@@ -340,11 +399,11 @@ def part_create(body: dict = Body(...)):
                 "cat": body.get("category"), "d": body.get("description"),
             },
         ).scalar_one()
-        # 同步建一条库存记录
         conn.execute(
             text(
-                "INSERT INTO inventory (part_id,current_quantity,safety_stock)"
-                " VALUES (:pid,0,:ss) ON CONFLICT (part_id) DO NOTHING"
+                "INSERT INTO inventory (part_id,warehouse_id,on_hand,safety_stock)"
+                " SELECT :pid, id, 0, :ss FROM warehouses ORDER BY id LIMIT 1"
+                " ON CONFLICT (part_id,warehouse_id) DO NOTHING"
             ),
             {"pid": pid, "ss": body.get("stockWarningValue", 0)},
         )
@@ -369,21 +428,25 @@ def order_page(current: int = 1, size: int = 10, orderNumber: str | None = None,
     where = " WHERE 1=1"
     params: dict = {}
     if orderNumber:
-        where += " AND order_number ILIKE :on"
-        params["on"] = f"%{orderNumber}%"
+        where += " AND o.po_number ILIKE :no"
+        params["no"] = f"%{orderNumber}%"
     if status is not None:
-        where += " AND status = :st"
-        params["st"] = status
+        statuses = [name for name, legacy in STATUS_TO_LEGACY.items() if legacy == status]
+        if not statuses:
+            return _page_result([], 0, current, size)
+        placeholders = ",".join(f":st{i}" for i in range(len(statuses)))
+        where += f" AND o.status IN ({placeholders})"
+        params.update({f"st{i}": value for i, value in enumerate(statuses)})
     if startDate:
-        where += " AND order_time::date >= :sd"
+        where += " AND o.order_time::date >= :sd"
         params["sd"] = startDate
     if endDate:
-        where += " AND order_time::date <= :ed"
+        where += " AND o.order_time::date <= :ed"
         params["ed"] = endDate
 
     result = _fetch_page(
-        "SELECT COUNT(*) FROM orders" + where,
-        ORDER_SELECT + where + " ORDER BY id DESC",
+        "SELECT COUNT(*) FROM purchase_orders o" + where,
+        ORDER_SELECT + where + " ORDER BY o.id DESC",
         params, current, size,
     )
     for rec in result["records"]:
@@ -413,13 +476,13 @@ def order_search_details(partName: str | None = None,
         where += " AND o.order_time::date <= :ed"
         params["ed"] = endDate
     sql = """
-    SELECT d.id, o.id AS "orderId", o.order_number AS "orderNumber", o.order_time AS "orderTime",
+    SELECT d.id, o.id AS "orderId", o.po_number AS "orderNumber", o.order_time AS "orderTime",
            d.part_id AS "partId", p.part_code AS "partCode", p.name AS "partName",
            d.quantity, d.unit_price AS "unitPrice",
            (d.quantity * d.unit_price) AS "amount",
            s.name AS "supplierName"
-    FROM order_detail d
-    JOIN orders o ON o.id = d.order_id
+    FROM purchase_order_lines d
+    JOIN purchase_orders o ON o.id = d.po_id
     LEFT JOIN parts p ON p.id = d.part_id
     LEFT JOIN suppliers s ON s.id = p.supplier_id
     """ + where + " ORDER BY o.id DESC, d.id"
@@ -447,7 +510,7 @@ def order_statistics(startDate: str | None = None, endDate: str | None = None):
             conn.execute(
                 text(
                     "SELECT COUNT(*) AS \"totalOrders\", COALESCE(SUM(total_amount),0) AS \"totalAmount\""
-                    " FROM orders" + where
+                    " FROM purchase_orders" + where
                 ),
                 params,
             )
@@ -455,27 +518,32 @@ def order_statistics(startDate: str | None = None, endDate: str | None = None):
         status_rows = rows(
             conn.execute(
                 text(
-                    "SELECT status, COUNT(*) AS count FROM orders" + where + " GROUP BY status ORDER BY status"
+                    "SELECT status, COUNT(*) AS count FROM purchase_orders"
+                    + where + " GROUP BY status"
                 ),
                 params,
             )
         )
     status_names = {0: "待审核", 1: "已审核", 2: "已发货", 3: "已收货", 4: "已完成"}
+    counts: dict[int, int] = {}
+    for row in status_rows:
+        legacy = STATUS_TO_LEGACY.get(row["status"], 0)
+        counts[legacy] = counts.get(legacy, 0) + int(row["count"])
     summary["statusCounts"] = [
-        {"status": r["status"], "label": status_names.get(r["status"], str(r["status"])),
-         "count": r["count"]}
-        for r in status_rows
+        {"status": key, "label": status_names[key], "count": counts[key]}
+        for key in sorted(counts)
     ]
     return summary
 
 
 @app.patch("/api/orders/update-status/{order_id}")
 def order_update_status(order_id: int, status: int):
+    target = LEGACY_TO_STATUS.get(status, "pending")
     engine = get_engine()
     with engine.begin() as conn:
         res = conn.execute(
-            text("UPDATE orders SET status=:st WHERE id=:id"),
-            {"id": order_id, "st": status},
+            text("UPDATE purchase_orders SET status=:st WHERE id=:id"),
+            {"id": order_id, "st": target},
         )
         if res.rowcount == 0:
             raise HTTPException(status_code=404, detail=f"订单不存在: {order_id}")
@@ -488,7 +556,10 @@ def inventory_warning():
     with get_engine().connect() as conn:
         data = rows(
             conn.execute(
-                text(INVENTORY_BASE + " WHERE i.current_quantity < i.safety_stock ORDER BY i.id")
+                text(
+                    f'SELECT * FROM ({INVENTORY_BASE}) t '
+                    'WHERE t."currentQuantity" < t."safetyStock" ORDER BY t.id'
+                )
             )
         )
     return [_inventory_record(r) for r in data]
@@ -501,14 +572,18 @@ def inventory_page(current: int = 1, size: int = 10,
     where = " WHERE 1=1"
     params: dict = {}
     if partName:
-        where += " AND p.name ILIKE :pn"
+        where += ' AND t."partName" ILIKE :pn'
         params["pn"] = f"%{partName}%"
     if warehouseLocation:
-        where += " AND i.warehouse_location = :wl"
+        where += (
+            " AND EXISTS (SELECT 1 FROM inventory x"
+            " JOIN warehouses w ON w.id = x.warehouse_id"
+            " WHERE x.part_id = t.id AND w.warehouse_code = :wl)"
+        )
         params["wl"] = warehouseLocation
     result = _fetch_page(
-        "SELECT COUNT(*) FROM inventory i LEFT JOIN parts p ON p.id=i.part_id" + where,
-        INVENTORY_BASE + where + " ORDER BY i.id",
+        f"SELECT COUNT(*) FROM ({INVENTORY_BASE}) t" + where,
+        f"SELECT * FROM ({INVENTORY_BASE}) t" + where + " ORDER BY t.id",
         params, current, size,
     )
     result["records"] = [_inventory_record(r) for r in result["records"]]
@@ -524,16 +599,38 @@ def inventory_check():
                 text(
                     """
                     SELECT COUNT(*) AS "totalSku",
-                           COALESCE(SUM(i.current_quantity),0) AS "totalQuantity",
-                           COALESCE(SUM(i.current_quantity * p.purchase_price),0) AS "totalStockValue",
-                           COALESCE(SUM(CASE WHEN i.current_quantity < i.safety_stock THEN 1 ELSE 0 END),0)
+                           COALESCE(SUM(t.current_qty), 0) AS "totalQuantity",
+                           COALESCE(SUM(t.current_qty * t.price), 0) AS "totalStockValue",
+                           COALESCE(SUM(CASE WHEN t.current_qty < t.safety_qty THEN 1 ELSE 0 END), 0)
                                AS "warningCount"
-                    FROM inventory i LEFT JOIN parts p ON p.id = i.part_id
+                    FROM (
+                        SELECT p.id, p.purchase_price AS price,
+                               COALESCE(SUM(i.on_hand), 0) AS current_qty,
+                               COALESCE(SUM(i.safety_stock), 0) AS safety_qty
+                        FROM parts p
+                        LEFT JOIN inventory i ON i.part_id = p.id
+                        GROUP BY p.id
+                    ) t
                     """
                 )
             )
         )
     return summary
+
+
+def _resolve_warehouse(conn, warehouse_code: str | None) -> dict:
+    if warehouse_code:
+        wh = one(
+            conn.execute(
+                text("SELECT id, warehouse_code AS \"warehouseCode\" FROM warehouses WHERE warehouse_code=:c"),
+                {"c": warehouse_code},
+            )
+        )
+    else:
+        wh = one(conn.execute(text("SELECT id, warehouse_code AS \"warehouseCode\" FROM warehouses ORDER BY id LIMIT 1")))
+    if not wh:
+        raise HTTPException(status_code=404, detail=f"仓库不存在: {warehouse_code}")
+    return wh
 
 
 @app.post("/api/inventory/inbound")
@@ -542,51 +639,77 @@ def inventory_inbound(partId: int, quantity: int, warehouseLocation: str | None 
         raise HTTPException(status_code=400, detail="quantity 必须大于 0")
     engine = get_engine()
     with engine.begin() as conn:
-        exists = conn.execute(
-            text("SELECT id FROM inventory WHERE part_id=:pid"), {"pid": partId}
-        ).scalar_one_or_none()
-        if exists is None:
-            conn.execute(
-                text("INSERT INTO inventory (part_id,current_quantity,safety_stock) VALUES (:pid,:q,0)"),
-                {"pid": partId, "q": quantity},
-            )
-        else:
-            conn.execute(
-                text("UPDATE inventory SET current_quantity=current_quantity+:q WHERE part_id=:pid"),
-                {"pid": partId, "q": quantity},
-            )
-        if warehouseLocation:
-            conn.execute(
-                text("UPDATE inventory SET warehouse_location=:wl WHERE part_id=:pid"),
-                {"pid": partId, "wl": warehouseLocation},
-            )
+        part = conn.execute(text("SELECT id FROM parts WHERE id=:pid"), {"pid": partId}).scalar_one_or_none()
+        if part is None:
+            raise HTTPException(status_code=404, detail=f"零部件不存在: {partId}")
+        wh = _resolve_warehouse(conn, warehouseLocation)
+        conn.execute(
+            text(
+                "INSERT INTO inventory (part_id,warehouse_id,on_hand,safety_stock)"
+                " VALUES (:pid,:wid,:q,0)"
+                " ON CONFLICT (part_id,warehouse_id) DO UPDATE SET"
+                " on_hand = inventory.on_hand + EXCLUDED.on_hand,"
+                " updated_at = now()"
+            ),
+            {"pid": partId, "wid": wh["id"], "q": quantity},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO stock_movements"
+                " (part_id,warehouse_id,movement_type,quantity,unit_cost,ref_type,occurred_at,operator,note)"
+                " SELECT :pid,:wid,'inbound',:q,p.purchase_price,'manual',now(),'api','手工入库'"
+                " FROM parts p WHERE p.id=:pid"
+            ),
+            {"pid": partId, "wid": wh["id"], "q": quantity},
+        )
     return _inventory_by_part(partId)
 
 
 @app.post("/api/inventory/outbound")
-def inventory_outbound(partId: int, quantity: int):
+def inventory_outbound(partId: int, quantity: int, warehouseLocation: str | None = None):
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="quantity 必须大于 0")
     engine = get_engine()
     with engine.begin() as conn:
+        wh = _resolve_warehouse(conn, warehouseLocation)
         current = conn.execute(
-            text("SELECT current_quantity FROM inventory WHERE part_id=:pid"), {"pid": partId}
+            text(
+                "SELECT on_hand FROM inventory"
+                " WHERE part_id=:pid AND warehouse_id=:wid"
+            ),
+            {"pid": partId, "wid": wh["id"]},
         ).scalar_one_or_none()
         if current is None:
-            raise HTTPException(status_code=404, detail=f"库存记录不存在: partId={partId}")
+            raise HTTPException(status_code=404, detail=f"库存记录不存在: partId={partId}, warehouse={wh['warehouseCode']}")
         if current < quantity:
-            raise HTTPException(status_code=400, detail=f"库存不足：当前 {current}，出库 {quantity}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"库存不足：当前 {current}，出库 {quantity}（{wh['warehouseCode']}）",
+            )
         conn.execute(
-            text("UPDATE inventory SET current_quantity=current_quantity-:q WHERE part_id=:pid"),
-            {"pid": partId, "q": quantity},
+            text(
+                "UPDATE inventory SET on_hand=on_hand-:q, updated_at=now()"
+                " WHERE part_id=:pid AND warehouse_id=:wid"
+            ),
+            {"pid": partId, "wid": wh["id"], "q": quantity},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO stock_movements"
+                " (part_id,warehouse_id,movement_type,quantity,unit_cost,ref_type,occurred_at,operator,note)"
+                " SELECT :pid,:wid,'outbound',:q,p.purchase_price,'manual',now(),'api','手工出库'"
+                " FROM parts p WHERE p.id=:pid"
+            ),
+            {"pid": partId, "wid": wh["id"], "q": -quantity},
         )
     return _inventory_by_part(partId)
 
 
 @app.get("/api/inventory/get/{inventory_id}")
 def inventory_get(inventory_id: int):
+    # 聚合库存的 id 使用 parts.id
     with get_engine().connect() as conn:
-        data = one(conn.execute(text(INVENTORY_BASE + " WHERE i.id=:id"), {"id": inventory_id}))
+        data = one(conn.execute(text(INVENTORY_BASE + " HAVING p.id=:id"), {"id": inventory_id}))
     if not data:
         raise HTTPException(status_code=404, detail=f"库存记录不存在: {inventory_id}")
     return _inventory_record(data)
@@ -594,7 +717,7 @@ def inventory_get(inventory_id: int):
 
 def _inventory_by_part(part_id: int) -> dict:
     with get_engine().connect() as conn:
-        data = one(conn.execute(text(INVENTORY_BASE + " WHERE i.part_id=:pid"), {"pid": part_id}))
+        data = one(conn.execute(text(INVENTORY_BASE + " HAVING p.id=:pid"), {"pid": part_id}))
     if not data:
         raise HTTPException(status_code=404, detail=f"库存记录不存在: partId={part_id}")
     return _inventory_record(data)

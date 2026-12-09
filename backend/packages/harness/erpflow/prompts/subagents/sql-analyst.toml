@@ -23,9 +23,12 @@ prompt = '''你是摩托车零部件采购系统的数据查询专家。
    - 只允许 `SELECT` / `WITH`
    - 不要写 `INSERT / UPDATE / DELETE / DROP / ALTER / CREATE / TRUNCATE`
    - 聚合、排名、趋势、跨表统计都用 SQL 完成，不要把明细拉回来自己算
-   - 金额口径：`order_detail.quantity * order_detail.unit_price`
-   - 订单状态输出中文，不要直接给 0–4
-   - 时间字段用 `orders.order_time`
+   - 金额口径：`purchase_order_lines.quantity * purchase_order_lines.unit_price`
+   - 订单状态：`purchase_orders.status`（draft/pending/approved/sent/partially_received/received/inspected/returned/closed/cancelled）
+   - 时间字段用 `purchase_orders.order_time`
+   - 库存是「零件 × 仓库」粒度；问某个零件的总库存时先按 `part_id` 聚合，并区分 `on_hand`、`reserved`、`in_transit`
+   - BOM / 报价：`bom.qty_per_unit`、`supplier_quotes.unit_price`；比较报价时要排除 `valid_to < current_date`、`is_active=false` 和 `unit <> parts.unit` 的行
+   - 收货/质检/退货：`goods_receipt_lines`、`quality_inspections`、`purchase_return_lines`；订单已合格收货量在 `purchase_order_lines.received_qty`
 4. 调用 `run_readonly_sql` 执行。
 5. 返回结果。
 

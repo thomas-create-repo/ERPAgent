@@ -109,13 +109,14 @@ docker build -f docker/Dockerfile.sandbox -t erp-agent-sandbox:latest docker/
 
 首次启动 Mock ERP 会自动建表并灌入示例数据，**这一步可以跳过**。
 
-如果要恢复示例数据、或重建环境，手动执行种子脚本（幂等，可重复跑）：
+如果要手动初始化空库（只建表 + 插入数据，不删除已有数据）：
 
 ```bash
+docker compose exec -T postgres psql -U postgres -d erp_agent < backend/erp_mock/schema.sql
 docker compose exec -T postgres psql -U postgres -d erp_agent < backend/erp_mock/seed_data.sql
 ```
 
-脚本内容：6 家供应商、15 个零部件、15 条库存、3 张示例订单；文件在 `backend/erp_mock/seed_data.sql`。
+数据集是摩托车整车厂模型：20 张业务表，约 300 家供应商、600+ 个零部件、30 个车型、3 个仓库、3000 张采购订单、1 万行明细，以及 BOM、报价、请购、RFQ、收货、质检、退货和库存流水。表结构、字段、关系和示例数据说明见 `backend/erp_mock/README.md`。
 
 ### 4. 安装 Python 依赖
 
@@ -135,7 +136,7 @@ cd backend
 uv run python -m erp_mock.main
 ```
 
-这是一个 FastAPI + PostgreSQL 的本地 ERP，实现了 Agent 需要的 23 个业务接口。要接真实 ERP 时这一步不用起，改 `.env` 的 `ERP_BASE_URL` 即可。
+这是一个 FastAPI + PostgreSQL 的本地 ERP，保留 Agent 需要的 23 个基础接口，并新增车型/BOM、报价、请购、RFQ、收货、质检、退货、多仓库存和库存流水接口。要接真实 ERP 时这一步不用起，改 `.env` 的 `ERP_BASE_URL` 即可。
 
 **终端 2：Agent 服务（LangGraph Server，:2024）**
 
@@ -155,7 +156,7 @@ uv run python -m app.gateway.app
 
 > 两个入口都用 `python -m`，cwd 自动进 `sys.path`，不需要设置 `PYTHONPATH`。
 
-23 个 ERP 工具默认进程内加载，不需要单独启动 MCP Server。
+49 个 ERP 工具默认进程内加载，不需要单独启动 MCP Server：23 个基础工具 + 车型/BOM、报价、请购、RFQ、收货、质检、退货、多仓库存和库存流水。它们只给子 Agent，不注册到主 Agent。
 
 **终端 4：前端（:3000）**
 
@@ -199,7 +200,7 @@ npm run dev
 ERP_BASE_URL=http://your-erp-host:8081
 ```
 
-接口契约见 `backend/erp_mock/main.py`（23 个接口）。接了真实 ERP 就不用启动 Mock。
+接口契约见 `backend/erp_mock/main.py`（基础接口）与 `backend/erp_mock/api_lifecycle.py`（生命周期接口）。接了真实 ERP 就不用启动 Mock。
 
 ## 目录结构
 
@@ -222,7 +223,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 │   │       ├── skills/          #   技能加载与渐进披露
 │   │       ├── backends/        #   Docker 沙箱 + 池维护 + RustFS artifact service
 │   │       ├── tools/           #   自定义工具 + MCP 客户端
-│   │       ├── integrations/erp #   ERP HTTP 客户端 + 23 个领域工具（唯一实现）
+│   │       ├── integrations/erp #   ERP HTTP 客户端 + 49 个领域工具（唯一实现）
 │   │       ├── subagents/       #   YAML 声明式子 Agent
 │   │       ├── store.py         #   PostgresStore + 进程级单例
 │   │       └── config/          #   配置单一入口：paths / sandbox / settings / llm

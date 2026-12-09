@@ -209,9 +209,10 @@ class SemanticCatalog:
     def render(
         self,
         query: str,
-        max_chars: int = 6000,
+        max_chars: int = 9000,
         cards: list[dict[str, Any]] | None = None,
         examples: list[dict[str, Any]] | None = None,
+        max_detail_tables: int = 8,
     ) -> str:
         """把与问题最相关的表、关系、指标、枚举和示例拼成 prompt 片段。
 
@@ -236,13 +237,25 @@ class SemanticCatalog:
         if not table_names:
             table_names = list(self.tables)
 
-        lines = ["<!-- SQL_CONTEXT -->", "## 可用数据（语义层）", "### 表"]
-        for name in table_names[:6]:
+        lines = ["<!-- SQL_CONTEXT -->", "## 可用数据（语义层）", "### 表清单"]
+        # 全表索引：不展开列，只保证模型知道库里有哪些表。
+        for name, table in self.tables.items():
+            lines.append(f"- {name}: {table.get('description', '')}")
+
+        lines.append("### 表详情")
+        for name in table_names[:max_detail_tables]:
             lines.extend(self._render_table(name))
 
         if self.joins:
+            detail_tables = set(table_names[:max_detail_tables])
+            relevant = [
+                join for join in self.joins
+                if str(join.get("left", "")).split(".")[0] in detail_tables
+                or str(join.get("right", "")).split(".")[0] in detail_tables
+            ]
+            joins = relevant or self.joins
             lines.append("### 关系")
-            for join in self.joins:
+            for join in joins:
                 lines.append(
                     f"- {join.get('left', '')} = {join.get('right', '')}"
                     f" ({join.get('description', '')})"
@@ -251,7 +264,7 @@ class SemanticCatalog:
         metric_cards = [card for card in cards if card.get("kind") == "metric"]
         if metric_cards:
             lines.append("### 指标口径")
-            for card in metric_cards[:5]:
+            for card in metric_cards[:8]:
                 lines.append(f"- {card['text']}")
 
         if self.enums:

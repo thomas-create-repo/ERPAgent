@@ -1,115 +1,406 @@
-version: 1
+version: 2
 dialect: postgres
 database: erp_agent
 schema: public
 
-# 语义层是 DataAgent 的“业务字典”：
-# - 表/字段描述帮助模型选对列
-# - joins 帮它写对关联
-# - metrics 固定金额、库存预警等口径
-# - enums 避免把状态码直接展示给用户
-# - examples 是 few-shot，Qdrant 可用同一份数据建索引
-
 tables:
   suppliers:
-    description: 供应商主数据
+    description: 供应商主数据（含税号、区域、账期；同一税号可能重复录入）
     columns:
       id: {type: integer, description: 供应商主键}
       supplier_code: {type: text, description: 供应商编码，例如 SUP-001}
       name: {type: text, description: 供应商名称}
       contact_person: {type: text, description: 联系人}
       phone: {type: text, description: 联系电话}
+      email: {type: text, description: 邮箱，可能为空}
       credit_rating: {type: text, description: 信用评级 A/B/C/D}
       status: {type: integer, description: 合作状态：1=合作中，0=已停止}
+      tax_id: {type: text, description: 统一社会信用代码，重复供应商识别键}
+      parent_supplier_id: {type: integer, description: 上级供应商，用于集团/重复录入}
+      region: {type: text, description: 区域}
+      payment_terms: {type: text, description: 账期，例如月结60天}
+      tags: {type: array, description: 场景标签}
 
   parts:
     description: 摩托车零部件主数据
     columns:
       id: {type: integer, description: 零部件主键}
-      part_code: {type: text, description: 零部件编码，例如 P-001}
+      part_code: {type: text, description: 零部件编码，例如 P-0104}
       name: {type: text, description: 零部件名称}
       model: {type: text, description: 型号}
-      specification: {type: text, description: 规格}
-      unit: {type: text, description: 计量单位}
-      purchase_price: {type: numeric, description: 采购单价}
+      specification: {type: text, description: 规格，可能为空}
+      unit: {type: text, description: 计量单位，例如 件/套/米}
+      purchase_price: {type: numeric, description: 标准采购成本，可能过时}
       suggested_retail_price: {type: numeric, description: 建议零售价}
       stock_warning_value: {type: integer, description: 库存预警值}
-      supplier_id: {type: integer, description: 所属供应商ID}
+      supplier_id: {type: integer, description: 默认供应商ID}
       category: {type: text, description: 分类：发动机系统/制动系统/传动系统/悬挂系统/电气系统}
       description: {type: text, description: 零部件描述}
+      part_type: {type: text, description: 标准件/易耗件/大件}
+      is_critical: {type: boolean, description: 是否关键件}
+      tags: {type: array, description: 场景标签}
 
-  orders:
+  purchase_orders:
     description: 采购订单主表
     columns:
       id: {type: integer, description: 订单主键}
-      order_number: {type: text, description: 订单编号，例如 PO20260101001}
+      po_number: {type: text, description: 订单编号，例如 PO2026-0003}
       total_amount: {type: numeric, description: 订单总额}
-      status: {type: integer, description: "订单状态：0=待审核,1=已审核,2=已发货,3=已收货,4=已完成"}
-      remark: {type: text, description: 备注}
+      status: {type: text, description: "draft/pending/approved/sent/partially_received/received/inspected/returned/closed/cancelled"}
+      currency: {type: text, description: 币种}
+      supplier_id: {type: integer, description: 供应商ID}
+      pr_id: {type: integer, description: 来源请购单ID}
+      rfq_id: {type: integer, description: 来源RFQ ID}
+      expected_date: {type: date, description: 预计到货日期}
       order_time: {type: timestamp, description: 下单时间}
+      remark: {type: text, description: 备注}
+      tags: {type: array, description: 场景标签}
 
-  order_detail:
+  purchase_order_lines:
     description: 采购订单明细
     columns:
       id: {type: integer, description: 明细主键}
-      order_id: {type: integer, description: 所属订单ID}
+      po_id: {type: integer, description: 所属订单ID}
       part_id: {type: integer, description: 零部件ID}
       quantity: {type: integer, description: 采购数量}
       unit_price: {type: numeric, description: 成交单价}
+      received_qty: {type: integer, description: 已合格收货数量，不含不合格退回}
       remark: {type: text, description: 明细备注}
+      line_no: {type: integer, description: 行号}
 
   inventory:
-    description: 零部件库存
+    description: 库存，按零件 × 仓库一行
     columns:
       id: {type: integer, description: 库存主键}
       part_id: {type: integer, description: 零部件ID}
-      current_quantity: {type: integer, description: 当前库存量}
+      warehouse_id: {type: integer, description: 仓库ID}
+      on_hand: {type: integer, description: 在库数量}
+      reserved: {type: integer, description: 已预留数量}
+      in_transit: {type: integer, description: 在途数量}
       safety_stock: {type: integer, description: 安全库存}
-      warehouse_location: {type: text, description: 仓库库位}
+      reorder_point: {type: integer, description: 补货点}
+      bin_location: {type: text, description: 库位}
+      updated_at: {type: timestamp, description: 更新时间}
+
+  warehouses:
+    description: 仓库主数据
+    columns:
+      id: {type: integer, description: 仓库主键}
+      warehouse_code: {type: text, description: 仓库编码，例如 WH-01}
+      name: {type: text, description: 仓库名称}
+      location: {type: text, description: 所在地}
+      warehouse_type: {type: text, description: central/regional}
+      is_active: {type: boolean, description: 是否启用}
+
+  vehicles:
+    description: 摩托车车型主数据
+    columns:
+      id: {type: integer, description: 车型主键}
+      model_code: {type: text, description: 车型编码，例如 M-250A}
+      model_name: {type: text, description: 车型名称}
+      model_year: {type: integer, description: 年款}
+      variant: {type: text, description: 配置，例如 standard}
+      category: {type: text, description: street/cruiser/offroad/electric}
+      engine_cc: {type: integer, description: 排量}
+      launch_date: {type: date, description: 上市日期}
+      status: {type: integer, description: 1=在售，0=停产}
+
+  bom:
+    description: 车型 BOM，按生效日期区分版本
+    columns:
+      id: {type: integer, description: BOM 行主键}
+      vehicle_id: {type: integer, description: 车型ID}
+      part_id: {type: integer, description: 零部件ID}
+      qty_per_unit: {type: numeric, description: 单车用量}
+      position: {type: text, description: 装配位置}
+      is_optional: {type: boolean, description: 是否选装}
+      effective_from: {type: date, description: 生效日期}
+      effective_to: {type: date, description: 失效日期，空表示长期有效}
+
+  supplier_quotes:
+    description: 供应商报价（协议价与 RFQ 报价共用；允许同一零件多家/重叠报价）
+    columns:
+      id: {type: integer, description: 报价主键}
+      quote_no: {type: text, description: 报价单号}
+      rfq_id: {type: integer, description: 关联RFQ，协议价为空}
+      supplier_id: {type: integer, description: 供应商ID}
+      part_id: {type: integer, description: 零部件ID}
+      unit_price: {type: numeric, description: 报价单价}
+      currency: {type: text, description: 币种}
+      unit: {type: text, description: 报价单位，可能不同于 parts.unit}
+      moq: {type: integer, description: 最小起订量}
+      lead_time_days: {type: integer, description: 交期天数，可能为空}
+      valid_from: {type: date, description: 有效期开始}
+      valid_to: {type: date, description: 有效期结束，可能为空}
+      is_active: {type: boolean, description: 是否启用，可能过期仍为 true}
+      quote_type: {type: text, description: agreement=协议价，rfq=询价报价}
+      received_at: {type: timestamp, description: 收到报价时间}
+      note: {type: text, description: 备注}
+      tags: {type: array, description: 场景标签}
+
+  supplier_performance:
+    description: 供应商月度绩效快照
+    columns:
+      id: {type: integer, description: 主键}
+      supplier_id: {type: integer, description: 供应商ID}
+      period: {type: text, description: 期间 YYYY-MM}
+      orders_count: {type: integer, description: 订单数}
+      on_time_delivery_rate: {type: numeric, description: 准时交付率}
+      quality_pass_rate: {type: numeric, description: 质量合格率}
+      avg_lead_time_days: {type: numeric, description: 平均交期}
+      price_variance_pct: {type: numeric, description: 价格波动百分比}
+      score: {type: numeric, description: 综合评分}
+
+  purchase_requisitions:
+    description: 采购请购单
+    columns:
+      id: {type: integer, description: 请购单主键}
+      pr_number: {type: text, description: 请购单号}
+      requester: {type: text, description: 请购人}
+      department: {type: text, description: 部门}
+      status: {type: text, description: draft/submitted/approved/rejected/converted}
+      needed_by: {type: date, description: 需求日期}
+      created_at: {type: timestamp, description: 创建时间}
+      remark: {type: text, description: 备注}
+
+  purchase_requisition_lines:
+    description: 请购单明细
+    columns:
+      id: {type: integer, description: 明细主键}
+      pr_id: {type: integer, description: 请购单ID}
+      part_id: {type: integer, description: 零部件ID}
+      quantity: {type: integer, description: 请购数量}
+      target_price: {type: numeric, description: 目标单价}
+      needed_by: {type: date, description: 需求日期}
+      status: {type: text, description: open/ordered/cancelled}
+
+  rfqs:
+    description: 询价单
+    columns:
+      id: {type: integer, description: RFQ 主键}
+      rfq_number: {type: text, description: RFQ 编号}
+      pr_id: {type: integer, description: 来源请购单ID}
+      title: {type: text, description: 标题}
+      status: {type: text, description: draft/sent/closed/awarded/cancelled}
+      issue_date: {type: date, description: 发出日期}
+      due_date: {type: date, description: 截止日期}
+      currency: {type: text, description: 币种}
+      remark: {type: text, description: 备注}
+
+  rfq_lines:
+    description: 询价单明细与授标结果
+    columns:
+      id: {type: integer, description: 明细主键}
+      rfq_id: {type: integer, description: RFQ ID}
+      part_id: {type: integer, description: 零部件ID}
+      quantity: {type: integer, description: 询价数量}
+      target_price: {type: numeric, description: 目标单价}
+      awarded_quote_id: {type: integer, description: 中标报价ID}
+
+  goods_receipts:
+    description: 收货单
+    columns:
+      id: {type: integer, description: 收货单主键}
+      receipt_number: {type: text, description: 收货单号}
+      po_id: {type: integer, description: 采购订单ID}
+      warehouse_id: {type: integer, description: 收货仓库ID}
+      status: {type: text, description: draft/posted/cancelled}
+      received_at: {type: timestamp, description: 收货时间}
+      received_by: {type: text, description: 收货人}
+      note: {type: text, description: 备注}
+
+  goods_receipt_lines:
+    description: 收货明细
+    columns:
+      id: {type: integer, description: 明细主键}
+      receipt_id: {type: integer, description: 收货单ID}
+      po_line_id: {type: integer, description: 采购订单明细ID}
+      part_id: {type: integer, description: 零部件ID}
+      received_qty: {type: integer, description: 本次收货数量}
+      accepted_qty: {type: integer, description: 合格数量}
+      rejected_qty: {type: integer, description: 不合格数量}
+
+  quality_inspections:
+    description: 质量检验单
+    columns:
+      id: {type: integer, description: 质检单主键}
+      inspection_number: {type: text, description: 质检单号}
+      receipt_line_id: {type: integer, description: 收货明细ID}
+      inspected_qty: {type: integer, description: 检验数量}
+      passed_qty: {type: integer, description: 合格数量}
+      defect_qty: {type: integer, description: 不合格数量}
+      defect_reason: {type: text, description: 不良原因}
+      result: {type: text, description: pass/partial/fail}
+      inspected_at: {type: timestamp, description: 检验时间}
+      inspector: {type: text, description: 检验员}
+
+  purchase_returns:
+    description: 采购退货单
+    columns:
+      id: {type: integer, description: 退货单主键}
+      return_number: {type: text, description: 退货单号}
+      po_id: {type: integer, description: 采购订单ID}
+      receipt_id: {type: integer, description: 来源收货单ID}
+      supplier_id: {type: integer, description: 供应商ID}
+      status: {type: text, description: draft/shipped/closed/cancelled}
+      return_date: {type: date, description: 退货日期}
+      reason: {type: text, description: 退货原因}
+
+  purchase_return_lines:
+    description: 退货明细
+    columns:
+      id: {type: integer, description: 明细主键}
+      return_id: {type: integer, description: 退货单ID}
+      part_id: {type: integer, description: 零部件ID}
+      quantity: {type: integer, description: 退货数量}
+      unit_price: {type: numeric, description: 退货单价}
+      inspection_id: {type: integer, description: 关联质检单ID}
+      reason: {type: text, description: 退货原因}
+
+  stock_movements:
+    description: 库存流水，所有入库/出库/调拨/收货/退货/调整都写这里
+    columns:
+      id: {type: integer, description: 流水主键}
+      part_id: {type: integer, description: 零部件ID}
+      warehouse_id: {type: integer, description: 仓库ID}
+      movement_type: {type: text, description: inbound/outbound/transfer_in/transfer_out/receipt/return/adjustment}
+      quantity: {type: integer, description: 有符号数量，出库为负}
+      unit_cost: {type: numeric, description: 单位成本}
+      ref_type: {type: text, description: 来源单据类型}
+      ref_id: {type: integer, description: 来源单据ID}
+      occurred_at: {type: timestamp, description: 发生时间}
+      operator: {type: text, description: 操作人}
+      note: {type: text, description: 备注}
 
 joins:
-  - left: parts.supplier_id
-    right: suppliers.id
-    description: 零部件所属供应商
-  - left: order_detail.order_id
-    right: orders.id
-    description: 订单明细所属订单
-  - left: order_detail.part_id
-    right: parts.id
-    description: 订单明细对应零部件
-  - left: inventory.part_id
-    right: parts.id
-    description: 库存对应零部件
+  - {left: parts.supplier_id, right: suppliers.id, description: 零部件默认供应商}
+  - {left: purchase_order_lines.po_id, right: purchase_orders.id, description: 订单明细所属订单}
+  - {left: purchase_order_lines.part_id, right: parts.id, description: 订单明细对应零部件}
+  - {left: purchase_orders.supplier_id, right: suppliers.id, description: 订单供应商}
+  - {left: purchase_orders.pr_id, right: purchase_requisitions.id, description: 订单来源请购单}
+  - {left: purchase_orders.rfq_id, right: rfqs.id, description: 订单来源RFQ}
+  - {left: inventory.part_id, right: parts.id, description: 库存对应零部件}
+  - {left: inventory.warehouse_id, right: warehouses.id, description: 库存所在仓库}
+  - {left: bom.vehicle_id, right: vehicles.id, description: BOM 所属车型}
+  - {left: bom.part_id, right: parts.id, description: BOM 对应零部件}
+  - {left: supplier_quotes.part_id, right: parts.id, description: 报价对应零部件}
+  - {left: supplier_quotes.supplier_id, right: suppliers.id, description: 报价供应商}
+  - {left: supplier_quotes.rfq_id, right: rfqs.id, description: 报价所属RFQ}
+  - {left: supplier_performance.supplier_id, right: suppliers.id, description: 绩效对应供应商}
+  - {left: purchase_requisition_lines.pr_id, right: purchase_requisitions.id, description: 请购明细所属请购单}
+  - {left: purchase_requisition_lines.part_id, right: parts.id, description: 请购明细对应零部件}
+  - {left: rfq_lines.rfq_id, right: rfqs.id, description: RFQ 明细所属RFQ}
+  - {left: rfq_lines.part_id, right: parts.id, description: RFQ 明细对应零部件}
+  - {left: rfq_lines.awarded_quote_id, right: supplier_quotes.id, description: RFQ 授标报价}
+  - {left: goods_receipts.po_id, right: purchase_orders.id, description: 收货单对应采购订单}
+  - {left: goods_receipts.warehouse_id, right: warehouses.id, description: 收货仓库}
+  - {left: goods_receipt_lines.receipt_id, right: goods_receipts.id, description: 收货明细所属收货单}
+  - {left: goods_receipt_lines.po_line_id, right: purchase_order_lines.id, description: 收货明细对应订单明细}
+  - {left: goods_receipt_lines.part_id, right: parts.id, description: 收货明细对应零部件}
+  - {left: quality_inspections.receipt_line_id, right: goods_receipt_lines.id, description: 质检对应收货明细}
+  - {left: purchase_returns.po_id, right: purchase_orders.id, description: 退货对应采购订单}
+  - {left: purchase_returns.receipt_id, right: goods_receipts.id, description: 退货来源收货单}
+  - {left: purchase_returns.supplier_id, right: suppliers.id, description: 退货供应商}
+  - {left: purchase_return_lines.return_id, right: purchase_returns.id, description: 退货明细所属退货单}
+  - {left: purchase_return_lines.part_id, right: parts.id, description: 退货明细对应零部件}
+  - {left: purchase_return_lines.inspection_id, right: quality_inspections.id, description: 退货来源质检}
+  - {left: stock_movements.part_id, right: parts.id, description: 库存流水对应零部件}
+  - {left: stock_movements.warehouse_id, right: warehouses.id, description: 库存流水对应仓库}
 
 metrics:
   purchase_amount:
     description: 采购金额
-    sql: sum(order_detail.quantity * order_detail.unit_price)
-    tables: [orders, order_detail]
+    sql: sum(purchase_order_lines.quantity * purchase_order_lines.unit_price)
+    tables: [purchase_orders, purchase_order_lines]
   purchase_quantity:
     description: 采购数量
-    sql: sum(order_detail.quantity)
-    tables: [orders, order_detail]
-  inventory_warning_count:
-    description: 库存预警 SKU 数
-    sql: count(*) filter (where inventory.current_quantity < inventory.safety_stock)
-    tables: [inventory, parts]
+    sql: sum(purchase_order_lines.quantity)
+    tables: [purchase_orders, purchase_order_lines]
+  bom_cost_per_unit:
+    description: 车型单车 BOM 成本，取当前有效且单位一致的最低报价
+    sql: sum(bom.qty_per_unit * coalesce((select q.unit_price from supplier_quotes q where q.part_id = bom.part_id and q.is_active and (q.unit is null or q.unit = parts.unit) and q.valid_from <= current_date and (q.valid_to is null or q.valid_to >= current_date) order by q.unit_price limit 1), parts.purchase_price))
+    tables: [bom, parts, supplier_quotes, vehicles]
+  bom_shortage_qty:
+    description: 按计划产量计算 BOM 缺口，示例产量 500，实际按用户计划产量替换
+    sql: greatest(0, sum(bom.qty_per_unit) * 500 - sum(inventory.on_hand + inventory.in_transit))
+    tables: [bom, inventory, parts]
+  supplier_price_variance_pct:
+    description: 同零件有效报价价差百分比
+    sql: (max(supplier_quotes.unit_price) - min(supplier_quotes.unit_price)) / nullif(min(supplier_quotes.unit_price), 0) * 100
+    tables: [supplier_quotes]
+  on_time_delivery_rate:
+    description: 供应商准时交付率
+    sql: avg(supplier_performance.on_time_delivery_rate)
+    tables: [supplier_performance, suppliers]
+  quality_pass_rate:
+    description: 供应商质量合格率
+    sql: avg(supplier_performance.quality_pass_rate)
+    tables: [supplier_performance, suppliers]
   inventory_value:
     description: 在库金额
-    sql: sum(inventory.current_quantity * parts.purchase_price)
+    sql: sum(inventory.on_hand * parts.purchase_price)
     tables: [inventory, parts]
+  inventory_warning_count:
+    description: 低于安全库存的仓库 SKU 行数
+    sql: count(*) filter (where inventory.on_hand < inventory.safety_stock)
+    tables: [inventory, parts]
+  avg_lead_time_days:
+    description: 平均报价交期
+    sql: avg(supplier_quotes.lead_time_days)
+    tables: [supplier_quotes]
   avg_purchase_price:
-    description: 平均采购单价
+    description: 平均标准采购成本
     sql: avg(parts.purchase_price)
     tables: [parts]
 
 enums:
-  order_status:
-    0: 待审核
-    1: 已审核
-    2: 已发货
-    3: 已收货
-    4: 已完成
+  purchase_order_status:
+    draft: 草稿
+    pending: 待审核
+    approved: 已审核
+    sent: 已发货
+    partially_received: 部分收货
+    received: 已收货
+    inspected: 已质检
+    returned: 已退货
+    closed: 已完成
+    cancelled: 已取消
+  requisition_status:
+    draft: 草稿
+    submitted: 已提交
+    approved: 已批准
+    rejected: 已拒绝
+    converted: 已转单
+  rfq_status:
+    draft: 草稿
+    sent: 已发出
+    closed: 已关闭
+    awarded: 已授标
+    cancelled: 已取消
+  quote_type:
+    agreement: 协议价
+    rfq: 询价报价
+  receipt_status:
+    draft: 草稿
+    posted: 已过账
+    cancelled: 已取消
+  inspection_result:
+    pass: 合格
+    partial: 部分合格
+    fail: 不合格
+  return_status:
+    draft: 草稿
+    shipped: 已发运
+    closed: 已关闭
+    cancelled: 已取消
+  movement_type:
+    inbound: 入库
+    outbound: 出库
+    transfer_in: 调拨入
+    transfer_out: 调拨出
+    receipt: 收货入库
+    return: 退货出库
+    adjustment: 质检调整
   supplier_status:
     0: 已停止
     1: 合作中
@@ -121,32 +412,42 @@ enums:
 
 examples:
   - question: 今年每月采购金额趋势
-    tables: [orders, order_detail]
+    tables: [purchase_orders, purchase_order_lines]
     sql: |
       select to_char(date_trunc('month', o.order_time), 'YYYY-MM') as month,
              sum(d.quantity * d.unit_price) as amount
-      from orders o
-      join order_detail d on d.order_id = o.id
+      from purchase_orders o
+      join purchase_order_lines d on d.po_id = o.id
       where o.order_time >= date_trunc('year', current_date)
       group by 1
       order by 1
-  - question: 哪些零件库存低于安全库存
+  - question: 2025 年采购额最高的月份
+    tables: [purchase_orders]
+    sql: |
+      select to_char(order_time, 'YYYY-MM') as month, sum(total_amount) as amount
+      from purchase_orders
+      where order_time >= '2025-01-01' and order_time < '2026-01-01'
+      group by 1
+      order by amount desc
+      limit 6
+  - question: 哪些零件跨仓合计库存低于安全库存
     tables: [inventory, parts]
     sql: |
-      select p.part_code, p.name, i.current_quantity, i.safety_stock,
-             (i.safety_stock - i.current_quantity) as shortage
+      select p.part_code, p.name,
+             sum(i.on_hand) as on_hand,
+             sum(i.safety_stock) as safety,
+             sum(i.safety_stock - i.on_hand) as shortage
       from inventory i
       join parts p on p.id = i.part_id
-      where i.current_quantity < i.safety_stock
+      group by p.id, p.part_code, p.name
+      having sum(i.on_hand) < sum(i.safety_stock)
       order by shortage desc
   - question: 采购金额最高的前5家供应商
-    tables: [suppliers, parts, order_detail, orders]
+    tables: [suppliers, purchase_orders]
     sql: |
-      select s.name, sum(d.quantity * d.unit_price) as amount
-      from suppliers s
-      join parts p on p.supplier_id = s.id
-      join order_detail d on d.part_id = p.id
-      join orders o on o.id = d.order_id
+      select s.name, sum(o.total_amount) as amount
+      from purchase_orders o
+      join suppliers s on s.id = o.supplier_id
       group by s.id, s.name
       order by amount desc
       limit 5
@@ -157,42 +458,135 @@ examples:
       from parts
       group by category
       order by avg_price desc
-  - question: 订单状态分布
-    tables: [orders]
+  - question: 订单状态和生命周期分布
+    tables: [purchase_orders]
     sql: |
       select status, count(*) as order_count, sum(total_amount) as amount
-      from orders
+      from purchase_orders
       group by status
       order by status
+  - question: 某车型单车 BOM 成本
+    tables: [vehicles, bom, parts, supplier_quotes]
+    sql: |
+      select p.part_code, p.name, b.qty_per_unit,
+             coalesce((select q.unit_price from supplier_quotes q
+                       where q.part_id = p.id and q.is_active
+                         and (q.unit is null or q.unit = p.unit)
+                         and q.valid_from <= current_date
+                         and (q.valid_to is null or q.valid_to >= current_date)
+                       order by q.unit_price limit 1), p.purchase_price) as unit_price,
+             b.qty_per_unit * coalesce((select q.unit_price from supplier_quotes q
+                       where q.part_id = p.id and q.is_active
+                         and (q.unit is null or q.unit = p.unit)
+                         and q.valid_from <= current_date
+                         and (q.valid_to is null or q.valid_to >= current_date)
+                       order by q.unit_price limit 1), p.purchase_price) as line_cost
+      from bom b
+      join vehicles v on v.id = b.vehicle_id
+      join parts p on p.id = b.part_id
+      where v.model_code = 'M-250A' and v.model_year = 2025
+      order by p.part_code
+  - question: 某车型生产500台的BOM缺料
+    tables: [vehicles, bom, inventory, parts]
+    sql: |
+      with demand as (
+        select b.part_id, sum(b.qty_per_unit) * 500 as required_qty
+        from bom b
+        join vehicles v on v.id = b.vehicle_id
+        where v.model_code = 'M-250A' and v.model_year = 2025
+        group by b.part_id
+      ), avail as (
+        select part_id, sum(on_hand + in_transit) as available_qty
+        from inventory group by part_id
+      )
+      select p.part_code, p.name, d.required_qty,
+             coalesce(a.available_qty, 0) as available_qty,
+             greatest(0, d.required_qty - coalesce(a.available_qty, 0)) as shortage
+      from demand d
+      join parts p on p.id = d.part_id
+      left join avail a on a.part_id = d.part_id
+      where d.required_qty > coalesce(a.available_qty, 0)
+      order by shortage desc
+  - question: 某零件有效报价比较，含过期和单位不一致
+    tables: [supplier_quotes, suppliers, parts]
+    sql: |
+      select s.name, q.unit_price, q.unit, q.lead_time_days, q.valid_to,
+             (q.valid_to < current_date) as expired,
+             (q.unit is not null and q.unit <> p.unit) as unit_mismatch
+      from supplier_quotes q
+      join suppliers s on s.id = q.supplier_id
+      join parts p on p.id = q.part_id
+      where p.part_code = 'P-0104' and q.is_active
+      order by q.unit_price
+  - question: 部分收货订单的订单量、收货量和合格量
+    tables: [purchase_orders, purchase_order_lines, goods_receipts, goods_receipt_lines]
+    sql: |
+      select o.po_number, d.quantity as ordered_qty,
+             coalesce(sum(rl.received_qty), 0) as received_qty,
+             coalesce(sum(rl.accepted_qty), 0) as accepted_qty
+      from purchase_orders o
+      join purchase_order_lines d on d.po_id = o.id
+      left join goods_receipt_lines rl on rl.po_line_id = d.id
+      left join goods_receipts r on r.id = rl.receipt_id and r.status = 'posted'
+      where o.po_number = 'PO2026-0003'
+      group by o.po_number, d.id, d.quantity
+  - question: 质检不合格及对应退货
+    tables: [quality_inspections, goods_receipt_lines, goods_receipts, purchase_orders, purchase_returns]
+    sql: |
+      select o.po_number, qi.defect_qty, qi.result, pr.return_number, pr.status
+      from quality_inspections qi
+      join goods_receipt_lines rl on rl.id = qi.receipt_line_id
+      join goods_receipts r on r.id = rl.receipt_id
+      join purchase_orders o on o.id = r.po_id
+      left join purchase_return_lines prl on prl.inspection_id = qi.id
+      left join purchase_returns pr on pr.id = prl.return_id
+      where qi.result <> 'pass'
+      order by qi.id desc
+      limit 20
+  - question: 供应商准时交付率和质量合格率
+    tables: [supplier_performance, suppliers]
+    sql: |
+      select s.supplier_code, s.name,
+             avg(sp.on_time_delivery_rate) as otd_rate,
+             avg(sp.quality_pass_rate) as quality_rate,
+             avg(sp.avg_lead_time_days) as lead_time_days
+      from supplier_performance sp
+      join suppliers s on s.id = sp.supplier_id
+      where sp.period >= '2025-01'
+      group by s.id, s.supplier_code, s.name
+      order by quality_rate asc
+  - question: 各仓库存金额
+    tables: [inventory, warehouses, parts]
+    sql: |
+      select w.warehouse_code, sum(i.on_hand * p.purchase_price) as stock_value
+      from inventory i
+      join warehouses w on w.id = i.warehouse_id
+      join parts p on p.id = i.part_id
+      group by w.id, w.warehouse_code
+      order by stock_value desc
+  - question: 各仓低于安全库存的SKU
+    tables: [inventory, warehouses, parts]
+    sql: |
+      select w.warehouse_code, p.part_code, p.name,
+             i.on_hand, i.safety_stock,
+             (i.safety_stock - i.on_hand) as shortage
+      from inventory i
+      join warehouses w on w.id = i.warehouse_id
+      join parts p on p.id = i.part_id
+      where i.on_hand < i.safety_stock
+      order by shortage desc
   - question: 制动系统各供应商的SKU数、平均单价和库存
     tables: [suppliers, parts, inventory]
     sql: |
       select s.name, count(distinct p.id) as sku_count,
              avg(p.purchase_price) as avg_price,
-             sum(i.current_quantity) as stock
+             sum(i.on_hand) as stock
       from suppliers s
       join parts p on p.supplier_id = s.id
       left join inventory i on i.part_id = p.id
       where p.category = '制动系统'
       group by s.id, s.name
       order by sku_count desc
-  - question: 各分类的库存金额
-    tables: [parts, inventory]
-    sql: |
-      select p.category, sum(i.current_quantity * p.purchase_price) as stock_value
-      from parts p
-      join inventory i on i.part_id = p.id
-      group by p.category
-      order by stock_value desc
-  - question: 各分类的库存预警SKU数量
-    tables: [parts, inventory]
-    sql: |
-      select p.category, count(*) as warning_count
-      from inventory i
-      join parts p on p.id = i.part_id
-      where i.current_quantity < i.safety_stock
-      group by p.category
-      order by warning_count desc
   - question: 某供应商供应的零部件列表
     tables: [suppliers, parts]
     sql: |
@@ -201,14 +595,3 @@ examples:
       join suppliers s on s.id = p.supplier_id
       where s.name like '%博世%'
       order by p.id
-  - question: 今年每月的采购数量和采购金额
-    tables: [orders, order_detail]
-    sql: |
-      select to_char(date_trunc('month', o.order_time), 'YYYY-MM') as month,
-             sum(d.quantity) as quantity,
-             sum(d.quantity * d.unit_price) as amount
-      from orders o
-      join order_detail d on d.order_id = o.id
-      where o.order_time >= date_trunc('year', current_date)
-      group by 1
-      order by 1

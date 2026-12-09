@@ -64,7 +64,7 @@ class SqlContextMiddleware(AgentMiddleware):
     """
 
     def __init__(
-        self, catalog: SemanticCatalog, retriever=None, max_chars: int = 6000
+        self, catalog: SemanticCatalog, retriever=None, max_chars: int = 9000
     ) -> None:
         self._catalog = catalog
         self._retriever = retriever

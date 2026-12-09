@@ -8,6 +8,7 @@ FastMCP 实例构建 + 全部 ERP 工具注册。被两处复用：
 from fastmcp import FastMCP
 
 from .tools.inventory_tools import register_inventory_tools
+from .tools.lifecycle_tools import register_lifecycle_tools
 from .tools.order_tools import register_order_tools
 from .tools.parts_tools import register_parts_tools
 from .tools.suppliers_tools import register_supplier_tools
@@ -25,5 +26,6 @@ def build_mcp() -> FastMCP:
     register_parts_tools(mcp)
     register_order_tools(mcp)
     register_inventory_tools(mcp)
+    register_lifecycle_tools(mcp)
 
     return mcp
