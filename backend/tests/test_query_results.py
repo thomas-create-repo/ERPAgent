@@ -191,3 +191,89 @@ def test_query_data_agent_tool_returns_sql_analyst_answer():
     )
     answer = asyncio.run(tool.ainvoke({"question": "查一下"}))
     assert "qr_demo" in answer
+
+
+def test_task_result_is_capped_and_preserves_links(monkeypatch):
+    from langchain_core.messages import ToolMessage
+    from langgraph.types import Command
+
+    import erpflow.middlewares.delegation_context as module
+
+    monkeypatch.setattr(module, "_block", lambda: "")
+    middleware = module.DelegationContextMiddleware()
+    request = ToolCallRequest(
+        tool_call={
+            "name": "task",
+            "args": {"description": "写报告", "subagent_type": "report-writer"},
+            "id": "call-long",
+        },
+        tool=None,
+        state={},
+        runtime=None,
+    )
+    long_text = ("很长的报告正文\n" * 1200) + "https://example.com/report.html"
+    result = middleware.wrap_tool_call(
+        request,
+        lambda _: ToolMessage(
+            content=long_text, tool_call_id="call-long", name="task"
+        ),
+    )
+    assert len(result.content) < 6_500
+    assert "系统截断" in result.content
+    assert "https://example.com/report.html" in result.content
+
+    command = middleware.wrap_tool_call(
+        request,
+        lambda _: Command(
+            update={
+                "messages": [
+                    ToolMessage(
+                        content=long_text,
+                        tool_call_id="call-long",
+                        name="task",
+                    )
+                ]
+            }
+        ),
+    )
+    assert len(command.update["messages"][0].content) < 6_500
+
+
+def test_report_writer_filesystem_is_read_only(monkeypatch):
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+
+    import erpflow.agent.build as build
+    import erpflow.tools.mcp_client as mcp_client
+    from erpflow.schema import ProcurementContext
+
+    class _Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    model = _Model(responses=[AIMessage(content="hi")])
+    monkeypatch.setattr(build, "get_llm", lambda *a, **k: model)
+    monkeypatch.setattr(build, "get_memory_repository", lambda *a, **k: None)
+    monkeypatch.setattr(build, "DATA_AGENT_ENABLED", False)
+    monkeypatch.setattr(mcp_client, "load_mcp_tools_sync", lambda *a, **k: [])
+
+    captured = {}
+    real = build.create_deep_agent
+
+    def spy(**kwargs):
+        captured.update(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(build, "create_deep_agent", spy)
+    build.create_main_agent(
+        ProcurementContext(user_id="u"), enable_sandbox=False
+    )
+    writer = next(
+        spec for spec in captured["subagents"] if spec["name"] == "report-writer"
+    )
+    fs = [
+        item
+        for item in writer.get("middleware", [])
+        if type(item).__name__ == "FilesystemMiddleware"
+    ][0]
+    assert [tool.name for tool in fs.tools] == ["read_file"]

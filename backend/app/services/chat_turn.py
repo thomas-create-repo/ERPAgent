@@ -294,6 +294,7 @@ class ChatTurn:
         tool_call_chunks = message_field(token, "tool_call_chunks", None)
         message_id = message_field(token, "id", "") or ""
         extra = message_field(token, "additional_kwargs", {}) or {}
+        source = source_label(namespace)
 
         # 换了一条 AI 消息：上一条消息的工具缓冲随之失效。
         # （msg id 缺失的片段沿用当前消息；工具结果要复用缓冲，不能清）
@@ -358,12 +359,18 @@ class ChatTurn:
         if is_ai_text and isinstance(reasoning, str) and reasoning:
             events.append((
                 "reasoning",
-                {"content": reasoning, "source": source_label(namespace)},
+                {"content": reasoning, "source": source},
             ))
 
         # 纯空白分片必须原样透传：流式输出时 "\n\n" 经常单独成一个 chunk，
         # 过滤掉会导致标题粘连正文、列表项挤成一行、表格贴着上一段。
+        #
+        # 只有主 Agent 的文本进入用户可见的回答。子 Agent 的完整输出属于
+        # task 工具结果，不应拼进主回答（否则 SQL 表格/报告正文会被重复展示
+        # 成一段超长回答）；工具步骤仍会出现在 trace 里。
         if is_ai_text and isinstance(content, str) and content != "":
+            if source != "main":
+                return events
             # 可见文本意味着上一组工具调用已经结束，旧调用的兜底指针失效
             self._last_call_key = None
             # 只有出现可见字符才结束 thinking，纯换行不应让"思考中"提前消失
@@ -378,7 +385,7 @@ class ChatTurn:
             self.assistant_content += content
             # 历史消息也要能还原正文与工具的交错顺序，不能只存聚合的 content
             self._append_text_part(content)
-            events.append(("token", {"content": content, "source": source_label(namespace)}))
+            events.append(("token", {"content": content, "source": source}))
             # 生成过程中按间隔落库，断流后仍能看到已经写出的内容
             await self.maybe_persist()
         return events
@@ -546,9 +553,13 @@ def source_label(namespace) -> str:
     """按子图 namespace 标出这段文本来自主 Agent 还是哪个子 Agent。"""
     if not namespace:
         return "main"
-    namespace_text = str(namespace)
+    namespace_text = str(namespace).lower()
     if "analyst" in namespace_text:
         return "analyst"
+    if "report" in namespace_text:
+        return "report"
+    if "lifecycle" in namespace_text:
+        return "lifecycle"
     if "order" in namespace_text:
         return "order"
     return "main"

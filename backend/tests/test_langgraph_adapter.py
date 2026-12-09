@@ -103,18 +103,28 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
     def turn(self):
         return ChatTurn("thread-1", [])
 
-    async def test_dict_message_emits_token_with_source(self):
+    async def test_subagent_text_is_not_merged_into_main_answer(self):
+        """子 Agent 文本只属于 task 结果，不能拼进用户可见回答。"""
         turn = self.turn()
         events = await turn.handle_message(
             ["analyst:1"], [{"type": "ai", "content": "库存充足"}, {"tags": []}]
         )
-        self.assertEqual([name for name, _ in events], ["thinking", "token"])
-        self.assertEqual(events[1][1]["content"], "库存充足")
-        self.assertEqual(events[1][1]["source"], "analyst")
+        self.assertEqual(events, [])
+        self.assertEqual(turn.assistant_content, "")
 
         # 主图文本不带 namespace 后缀
         main_events = await turn.handle_message([], [{"type": "ai", "content": "好的"}, {}])
+        self.assertEqual([name for name, _ in main_events], ["thinking", "token"])
         self.assertEqual(main_events[-1][1]["source"], "main")
+        self.assertEqual(turn.assistant_content, "好的")
+
+    async def test_report_subagent_text_is_not_merged_into_main_answer(self):
+        turn = self.turn()
+        events = await turn.handle_message(
+            ["report-writer:1"], [{"type": "ai", "content": "完整报告正文"}, {}]
+        )
+        self.assertEqual(events, [])
+        self.assertEqual(turn.assistant_content, "")
 
     async def test_dict_message_emits_tool_events(self):
         turn = self.turn()
@@ -375,6 +385,10 @@ class ChatTurnDictStreamTests(unittest.IsolatedAsyncioTestCase):
             ("values", {"phase": "executing"}),
             (
                 "messages|analyst:1",
+                [{"type": "ai", "content": "SQL 结果和完整表格"}, {"tags": []}],
+            ),
+            (
+                "messages|",
                 [{"type": "ai", "content": "库存充足"}, {"tags": []}],
             ),
             ("end", {}),

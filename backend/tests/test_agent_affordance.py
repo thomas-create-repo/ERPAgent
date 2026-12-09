@@ -271,7 +271,7 @@ def test_subagent_runtime_limits_are_hard_stops():
 
     from erpflow.agent.build import _apply_subagent_limits
 
-    expected = {"sql-analyst": (10, 12), "report-writer": (12, 16)}
+    expected = {"sql-analyst": (10, 12), "report-writer": (16, 20)}
     for name, (tool_limit, model_limit) in expected.items():
         spec = {"name": name}
         assert _apply_subagent_limits(spec) is True

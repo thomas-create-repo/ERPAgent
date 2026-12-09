@@ -65,7 +65,7 @@ _SKILL_TOOL_PREFIXES = ("read_skill", "list_skills")
 # exit_behavior="end" 是关键：默认的 "continue" 只拦工具，模型还会继续。
 _SUBAGENT_LIMITS = {
     "sql-analyst": (10, 12),
-    "report-writer": (12, 16),
+    "report-writer": (16, 20),
     "procurement-lifecycle": (16, 18),
 }
 
@@ -312,10 +312,26 @@ def create_main_agent(
                 spec.setdefault("middleware", []).append(
                     SqlContextMiddleware(data_catalog, data_retriever)
                 )
+            # 数据 Agent 不需要 shell/write；只保留 read_file 读取环境资料。
+            spec.setdefault("middleware", []).append(
+                FilesystemMiddleware(
+                    backend=composite_backend,
+                    system_prompt="",
+                    tools=["read_file"],
+                )
+            )
             _apply_subagent_limits(spec)
         elif spec["name"] == "report-writer":
             _apply_subagent_limits(spec)
             # 报告 Agent 不背 schema：结果通过 get_query_result/query_data 获取。
+            # 也不给它 execute/write：报告导出走 generate_document。
+            spec.setdefault("middleware", []).append(
+                FilesystemMiddleware(
+                    backend=composite_backend,
+                    system_prompt="",
+                    tools=["read_file"],
+                )
+            )
             skill_subagents.append(spec)
         else:
             _apply_subagent_limits(spec)

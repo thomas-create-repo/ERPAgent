@@ -8,7 +8,7 @@ export type HarnessPhase =
 export interface SSETokenEvent {
   type: "token";
   content: string;
-  source: "main" | "analyst" | "order";
+  source: "main" | "analyst" | "order" | "report" | "lifecycle";
 }
 
 export interface SSEToolStartEvent {
@@ -78,7 +78,7 @@ export interface SSEPhaseEvent {
 export interface SSEReasoningEvent {
   type: "reasoning";
   content: string;
-  source?: "main" | "analyst" | "order";
+  source?: "main" | "analyst" | "order" | "report" | "lifecycle";
 }
 
 /**

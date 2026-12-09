@@ -8,6 +8,7 @@ list of recent ``result_id`` values so the subagent can call
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -23,6 +24,7 @@ DATA_SUBAGENTS = frozenset({"sql-analyst", "report-writer"})
 HEADER = "## 已有查询结果（系统自动附带）"
 _MAX_RESULTS = 5
 _SQL_PREVIEW = 240
+_MAX_TASK_RESULT_CHARS = 6_000
 
 
 def _block() -> str:
@@ -76,14 +78,70 @@ class DelegationContextMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolResult],
     ) -> ToolResult:
-        return handler(_with_context(request))
+        request = _with_context(request)
+        return _limit_task_result(request, handler(request))
 
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolResult]],
     ) -> ToolResult:
-        return await handler(await asyncio.to_thread(_with_context, request))
+        request = await asyncio.to_thread(_with_context, request)
+        return _limit_task_result(request, await handler(request))
 
 
 __all__ = ["DATA_SUBAGENTS", "DelegationContextMiddleware"]
+
+
+def _truncate_text(text: str) -> str:
+    if len(text) <= _MAX_TASK_RESULT_CHARS:
+        return text
+    prefix = text[:_MAX_TASK_RESULT_CHARS]
+    cut = prefix.rfind("\n")
+    if cut > _MAX_TASK_RESULT_CHARS * 0.7:
+        prefix = prefix[:cut]
+    links = list(dict.fromkeys(re.findall(r"https?://[^\s)\]>]+", text)))
+    result_ids = list(dict.fromkeys(re.findall(r"\bqr_[0-9a-f]{16}\b", text)))
+    note = [
+        "",
+        f"[系统截断：子 Agent 结果超过 {_MAX_TASK_RESULT_CHARS} 字符，"
+        "避免主回答重复长表/长文；完整内容可用 result_id 或链接查看]",
+    ]
+    if result_ids:
+        note.append("result_id: " + ", ".join(result_ids))
+    if links:
+        note.append("链接：")
+        note.extend(links)
+    return prefix.rstrip() + "\n".join(note)
+
+
+def _limit_task_result(request: ToolCallRequest, result: ToolResult) -> ToolResult:
+    call = request.tool_call or {}
+    if call.get("name") != "task":
+        return result
+    if (call.get("args") or {}).get("subagent_type") not in DATA_SUBAGENTS:
+        return result
+
+    if isinstance(result, ToolMessage) and isinstance(result.content, str):
+        text = _truncate_text(result.content)
+        if text != result.content:
+            return result.model_copy(update={"content": text})
+        return result
+
+    if isinstance(result, Command) and isinstance(result.update, dict):
+        messages = result.update.get("messages")
+        if not messages:
+            return result
+        changed = False
+        new_messages = []
+        for message in messages:
+            if isinstance(message, ToolMessage) and isinstance(message.content, str):
+                text = _truncate_text(message.content)
+                if text != message.content:
+                    changed = True
+                    message = message.model_copy(update={"content": text})
+            new_messages.append(message)
+        if changed:
+            update = {**result.update, "messages": new_messages}
+            return Command(update=update, goto=result.goto, graph=result.graph)
+    return result

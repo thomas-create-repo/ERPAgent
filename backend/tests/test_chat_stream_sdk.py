@@ -55,7 +55,9 @@ SDK_PARTS = [
             {"tags": []},
         ],
     ),
-    ("messages|analyst:1", [{"type": "ai", "content": "库存充足"}, {"tags": []}]),
+    ("messages", [{"type": "ai", "content": "库存充足"}, {"tags": []}]),
+    # 子 Agent 的长文本只属于 task 结果，不应再作为主回答 token 输出。
+    ("messages|analyst:1", [{"type": "ai", "content": "SQL 和完整表格"}, {"tags": []}]),
     ("values", {"phase": "result"}),
     ("values", {"todos": TODOS}),
     ("end", {"status": "success"}),
@@ -221,7 +223,7 @@ class ChatStreamSdkTests(unittest.IsolatedAsyncioTestCase):
             {"name": "query_stock", "id": "call-1", "content": "库存 3 件"},
         )
         self.assertEqual(events[7][1], {"id": "call-1"})
-        self.assertEqual(events[8][1], {"content": "库存充足", "source": "analyst"})
+        self.assertEqual(events[8][1], {"content": "库存充足", "source": "main"})
         self.assertEqual(events[9][1], {"phase": "result", "label": "已完成"})
         self.assertEqual(
             events[10][1],
