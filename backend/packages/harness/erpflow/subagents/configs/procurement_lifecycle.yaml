@@ -40,16 +40,6 @@ tools:
   - supplier_get
 
 context_protocol:
-  input_context:
-    - field: task_objective
-      description: 生命周期操作目标（请购 / 询价 / 收货 / 质检 / 退货 / 缺料分析）
-      required: true
-    - field: business_context
-      description: 已有的请购单、RFQ、订单、收货单或车型上下文
-      required: false
-    - field: extracted_data
-      description: 主 Agent 已提取的单据字段和明细（直接使用，不要重复询问）
-      required: false
   output_format:
     type: operation_result
     sections:

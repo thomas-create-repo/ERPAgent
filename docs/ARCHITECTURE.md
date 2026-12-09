@@ -58,16 +58,22 @@ ERP 后端 (:8081)
   - `procurement-order`：订单创建/修改/状态 + 零件/供应商查询
   - `procurement-lifecycle`：请购、RFQ、报价比较、收货、质检、退货、多仓库存、库存流水、BOM 缺料
   - `sql-analyst`：只读数据工具
-  - `report-writer`：多步调研 + 长文写作，只读（不写订单、不画图）
+  - `report-writer`：多步调研 + 长文写作 + 按需图表；只读，不写订单，不持有裸 SQL/schema
 - **产物自导出**：`generate_chart` / `generate_document` 在 outputs 已挂载时直接上传 RustFS
   并返回 http 地址，不再要求模型再调一次 `download_sandbox_file`
 - **DataAgent**：
   - `data/source.py`：`SqlSource` 协议 + SQLAlchemy 实现（当前 PostgreSQL，可换 MySQL）
   - `data/semantic/erp.yaml`：表、字段、join、指标口径、状态枚举、few-shot 示例
-  - `tools/data_tools.py`：`list_tables / describe_table / run_readonly_sql / search_schema / search_sql_examples`
+  - `tools/data_tools.py`：`list_tables / describe_table / run_readonly_sql / get_query_result / search_schema / search_sql_examples`
   - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制；
     执行时用 `no_parameters=True`（避免 `%` 被 DBAPI 当占位符），并拒绝
     `:name` / `%(name)s` / `$1` 绑定参数（DataAgent 只执行自包含 SQL）
+  - `data/results.py`：查询结果按 `(user_id, thread_id, result_id)` 存入 Store，
+    默认每线程保留 50 条、TTL 24h；`run_readonly_sql` 返回 `result_id`，
+    `report-writer` 通过 `get_query_result` 读取，缺数据时用 `query_data`
+    （agent-as-tool，内部走 `sql-analyst`），不持有裸 SQL/schema
+  - `DelegationContextMiddleware`：调 `task(report-writer/sql-analyst)` 时自动附上
+    最近查询的 `result_id`，不再依赖 `context_protocol.prior_findings`
   - `sql-analyst` / `report-writer` / `procurement-lifecycle` 子 Agent 带 `ToolCallLimit` + `ModelCallLimit`
     硬上限，`exit_behavior="end"`；主 Agent 的 limit 不会自动传进子 Agent
   - Qdrant（可选）：只做 schema/示例检索，不参与 SQL 执行

@@ -19,21 +19,6 @@ tools:
 # ===== 上下文传递协议 =====
 context_protocol:
   # 主Agent → 子Agent：委派任务时附带的上下文
-  input_context:
-    - field: task_objective
-      description: 订单操作目标（如"创建采购订单"、"修改订单数量"）
-      required: true
-    - field: order_context
-      description: 已有订单上下文（修改/查询时传入订单号或订单数据）
-      required: false
-    - field: extracted_data
-      description: 主Agent已从对话中提取的订单字段（避免重复询问）
-      required: false
-    - field: user_preferences
-      description: 用户偏好（默认供应商、常用零部件等）
-      required: false
-
-  # 子Agent → 主Agent：返回结果的结构
   output_format:
     type: operation_result
     sections:

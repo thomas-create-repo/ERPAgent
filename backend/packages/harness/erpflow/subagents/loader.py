@@ -4,7 +4,7 @@
 1. 读取 configs/*.yaml 并校验必填字段
 2. 将 tools 字符串通过子串匹配映射为实际工具对象
 3. 解析 interrupt_on 配置
-4. 将 context_protocol 注入到主Agent系统提示词
+4. 读取 output_format 等静态契约（运行期上下文由中间件注入）
 """
 from pathlib import Path  # 导入路径库，用于处理文件路径
 
@@ -291,28 +291,3 @@ def resolve_subagent_tools(configs: list[dict], all_tools: list[BaseTool]) -> li
         subagents.append(subagent_spec)
     
     return subagents
-
-
-def get_delegation_context_prompt(configs: list[dict]) -> str:
-    """生成主Agent的委派上下文提示词片段。"""
-    rules = load_config("subagents/delegation")["delegation"]
-    sections = []
-    for config in configs:
-        protocol = config.get("context_protocol")
-        if not protocol:
-            continue
-        lines = [
-            str(rules["section_header"]).format(name=config["name"])
-        ]
-        for field_def in protocol.get("input_context", []):
-            field = field_def.get("field", "")
-            desc = field_def.get("description", "")
-            required = field_def.get("required", False)
-            template = rules["required_line"] if required else rules["optional_line"]
-            lines.append(str(template).format(field=field, description=desc))
-        sections.append("\n".join(lines))
-
-    if not sections:
-        return ""
-    header = str(rules["header"]).rstrip("\n")
-    return header + "\n" + "\n".join(sections)

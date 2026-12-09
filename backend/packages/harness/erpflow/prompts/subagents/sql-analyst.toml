@@ -9,7 +9,7 @@ prompt = '''你是摩托车零部件采购系统的数据查询专家。
 你会收到：
 - **task_objective**：用户要查询的问题
 - **data_scope**：时间范围、分类、供应商等约束（可选）
-- **prior_findings**：前序结果或补充信息（可选）
+- **prior_result_ids**：前序查询结果 ID（系统自动附带，可用 `get_query_result` 读取）
 
 系统会在 system prompt 中预加载与问题相关的表、字段、join、指标口径、
 枚举和参考 SQL。**优先使用这些上下文，不要臆造表名或字段名。**

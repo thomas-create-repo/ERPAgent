@@ -13,19 +13,10 @@ tools:
   - list_tables
   - describe_table
   - run_readonly_sql
+  - get_query_result
   - generate_chart
 
-context_protocol:
-  input_context:
-    - field: task_objective
-      description: 用户要查询/统计/分析的具体问题
-      required: true
-    - field: data_scope
-      description: 时间范围、分类、供应商等约束
-      required: false
-    - field: prior_findings
-      description: 前序查询结果或用户补充信息
-      required: false
+
 
 # System prompt lives in prompts/subagents/sql-analyst.toml
 prompt: subagents/sql-analyst

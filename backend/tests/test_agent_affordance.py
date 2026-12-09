@@ -106,10 +106,13 @@ def test_report_writer_registered_for_long_form_work():
     writer = next(s for s in specs if s["name"] == "report-writer")
 
     names = {tool.name for tool in writer["tools"]}
-    assert "run_readonly_sql" in names
+    assert "get_query_result" in names
     assert "generate_document" in names
-    # 报告 Agent 也可以按需画图，但不写订单。
+    # 报告 Agent 可以按需画图，但不直接写 SQL、不查 schema、不写订单。
     assert "generate_chart" in names
+    assert "run_readonly_sql" not in names
+    assert "search_schema" not in names
+    assert "describe_table" not in names
     assert not any(name.startswith("order_") for name in names)
     # 长文写作需要完整模型，不固定成 non_thinking。
     assert "model" not in writer

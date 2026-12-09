@@ -1,7 +1,7 @@
 """DataAgent 工具：只读 schema 查询与 SQL 执行。
 
-这些工具提供给 ``sql-analyst`` / ``report-writer`` 子 Agent，不注册到主
-Agent，避免主 Agent 上下文被 SQL 工具污染。
+SQL/schema 工具只给 ``sql-analyst``；``report-writer`` 只通过
+``get_query_result`` 读取已存结果，不直接写 SQL。
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool, tool
 
+from ..data.results import QueryResultStore
 from ..data.semantic import SemanticCatalog
 from ..data.source import SqlSource
 from ..data.types import SqlExecutionError, SqlValidationError
@@ -124,7 +125,36 @@ def build_data_tools(
                     "sql": sql,
                 }
             )
-        return _dumps(result.to_dict())
+        result_id = await asyncio.to_thread(
+            QueryResultStore().put, result, question=sql
+        )
+        payload = result.to_dict()
+        payload["result_id"] = result_id
+        return _dumps(payload)
+
+    @tool
+    async def get_query_result(
+        result_id: str, offset: int = 0, limit: int = 50
+    ) -> str:
+        """按 result_id 读取前序查询结果；用于报告/图表复用已查数据。"""
+        try:
+            payload = await asyncio.to_thread(
+                QueryResultStore().get, result_id, offset=offset, limit=limit
+            )
+        except Exception as exc:
+            agent_logger.warning(f"get_query_result failed: {exc}")
+            payload = None
+        if payload is None:
+            return _dumps(
+                {
+                    "error": {
+                        "code": "RESULT_NOT_FOUND",
+                        "retryable": False,
+                        "message": f"查询结果 {result_id} 不存在或已过期",
+                    }
+                }
+            )
+        return _dumps(payload)
 
     @tool
     async def search_schema(query: str, top_k: int = 5) -> str:
@@ -146,6 +176,7 @@ def build_data_tools(
         list_tables,
         describe_table,
         run_readonly_sql,
+        get_query_result,
         search_schema,
         search_sql_examples,
     ]

@@ -315,21 +315,29 @@ def create_main_agent(
             _apply_subagent_limits(spec)
         elif spec["name"] == "report-writer":
             _apply_subagent_limits(spec)
-            # 长文写作需要完整模型；数据上下文与 sql-analyst 共用。
-            if data_catalog is not None and SqlContextMiddleware is not None:
-                spec.setdefault("middleware", []).append(
-                    SqlContextMiddleware(data_catalog, data_retriever)
-                )
+            # 报告 Agent 不背 schema：结果通过 get_query_result/query_data 获取。
             skill_subagents.append(spec)
         else:
             _apply_subagent_limits(spec)
             skill_subagents.append(spec)
+
+    # report-writer 不拿裸 SQL/schema；缺数据时通过 agent-as-tool 调 sql-analyst。
+    sql_spec = next((spec for spec in subagents if spec["name"] == "sql-analyst"), None)
+    report_spec = next((spec for spec in subagents if spec["name"] == "report-writer"), None)
+    if sql_spec is not None and report_spec is not None:
+        from ..tools.query_data import build_query_data_tool
+
+        query_data_tool = build_query_data_tool(sql_spec)
+        report_spec.setdefault("tools", []).append(query_data_tool)
+        agent_logger.info("report-writer query_data tool enabled")
+
     attach_to_subagents(skill_subagents, skill_catalog, skill_read_tools)
 
     # ===== 5. 组装中间件栈 =====
     # 自定义中间件
     # Harness 阶段状态机（仅 phase / plan，不做结果审查）
     from ..middlewares.artifact_flush import ArtifactFlushMiddleware
+    from ..middlewares.delegation_context import DelegationContextMiddleware
     from ..middlewares.final_format import FinalFormatMiddleware
     from ..middlewares.order_intake import OrderIntakeMiddleware
     from ..middlewares.phase import HarnessPhaseMiddleware
@@ -402,6 +410,9 @@ def create_main_agent(
             store=store,
             sandbox=sandbox_backend if managed_sandbox else None,
         ),
+        # Must sit inside RuntimeBindingMiddleware: _block() reads the current
+        # user/store ContextVars to list recent query results.
+        DelegationContextMiddleware(),
         SandboxHealthMiddleware(
             sandbox_manager=sandbox_manager_instance,
             user_id=user_context.user_id,

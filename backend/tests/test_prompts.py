@@ -8,7 +8,6 @@ from erpflow.prompts import (
 )
 from erpflow.subagents.loader import (
     build_output_contract_prompt,
-    get_delegation_context_prompt,
     load_subagent_configs,
 )
 
@@ -47,9 +46,6 @@ def test_subagent_prompts_live_in_tree():
     sql = next(c for c in configs if c["name"] == "sql-analyst")
     assert sql.get("model") == "non_thinking"
 
-    delegation = get_delegation_context_prompt(configs)
-    assert delegation.startswith("\n## 子Agent委派上下文协议")
-    assert "task_objective" in delegation
 
 
 def test_custom_prompt_file_is_loadable(tmp_path):

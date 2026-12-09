@@ -13,6 +13,7 @@ tables:
       contact_person: {type: text, description: 联系人}
       phone: {type: text, description: 联系电话}
       email: {type: text, description: 邮箱，可能为空}
+      address: {type: text, description: 地址，可能为空}
       credit_rating: {type: text, description: 信用评级 A/B/C/D}
       status: {type: integer, description: 合作状态：1=合作中，0=已停止}
       tax_id: {type: text, description: 统一社会信用代码，重复供应商识别键}
@@ -20,6 +21,7 @@ tables:
       region: {type: text, description: 区域}
       payment_terms: {type: text, description: 账期，例如月结60天}
       tags: {type: array, description: 场景标签}
+      created_at: {type: timestamp, description: 创建时间}
 
   parts:
     description: 摩托车零部件主数据

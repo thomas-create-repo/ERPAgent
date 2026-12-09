@@ -6,11 +6,8 @@ description: >
   generate_chart 并内嵌图片；简单的单表查询不要委派它，直接用 sql-analyst。
 
 tools:
-  - run_readonly_sql
-  - search_schema
-  - search_sql_examples
-  - list_tables
-  - describe_table
+  - get_query_result
+  # query_data is injected by build.py (agent-as-tool)
   - bing_search
   - web_fetch
   - generate_chart
@@ -19,20 +16,7 @@ tools:
   - download_sandbox_file
   - list_sandbox_files
 
-context_protocol:
-  input_context:
-    - field: task_objective
-      description: 报告主题、读者与要回答的业务问题
-      required: true
-    - field: data_scope
-      description: 时间区间、分类、供应商、状态等约束
-      required: false
-    - field: prior_findings
-      description: 主 Agent 已确认的结论或用户补充信息
-      required: false
-    - field: output_format
-      description: 期望格式（markdown/html/csv/pdf）与篇幅；报告任务必须从本轮要求或用户 report 偏好中取
-      required: false
+
 
 # System prompt lives in prompts/subagents/report-writer.toml
 prompt: subagents/report-writer

@@ -141,6 +141,7 @@ def test_sql_analyst_resolves_only_data_tools():
         "list_tables",
         "describe_table",
         "run_readonly_sql",
+        "get_query_result",
         "search_schema",
         "search_sql_examples",
     }
