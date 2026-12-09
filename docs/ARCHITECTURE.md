@@ -84,20 +84,28 @@ ERP 后端 (:8081)
 
 启动日志会打印主 Agent 与子 Agent 各自的实际工具数量。
 
-## 5. 跨会话记忆（极简版）
+## 5. 跨会话记忆（显式写入）
 
 | 内容 | 介质 | 策略 |
 |---|---|---|
-| 事实 facts | PostgreSQL `agent_memory.facts` | 一句话事实（subject + content），FTS 检索 |
-| 近期经历 episodes | PostgreSQL `agent_memory.episodes` | 每批对话一句摘要，带日期 |
-| 待整合对话 turns | PostgreSQL `agent_memory.turns` | 每轮一条，整合后标记；默认保留 14 天 |
+| 偏好 preferences | `agent_memory.preferences` | `scope + key + value`，按任务类型直接注入，不过检索 |
+| 事实 facts | `agent_memory.facts` | 只由用户显式 `remember` 写入，FTS 检索 |
+| 近期经历 episodes | `agent_memory.episodes` | 保留表结构，自动写入默认关闭 |
 
-写路径：轮末只写 `turns`（不调 LLM）；后台 worker 每 6 轮或空闲 10 分钟后调用一次
-LLM，产出 facts + episode。读路径：每轮先用小模型判断“要不要查记忆”，命中则
-检索 top-k 注入，失败一律 fail-open / 不阻塞对话。
+设计原则：**默认什么都不记**。
 
-没有：关键词偏好抽取、profile/pinned 画像、人工确认队列、双时态版本。
-用户可通过 `remember` / `manage_memory` 或 `/api/memory` 修改和删除。
+- 写：只有用户明确说“记住……”（`remember`）或设定长期规则（`set_preference`）才写入。
+  系统不从对话里自动抽取，`MEMORY_AUTO_CONSOLIDATE=false`（默认）。
+- 读：偏好按 `scope` 直接注入主 Agent 提示；事实只在用户提到“上次/之前/还记得”时
+  由 `read_memory` 显式检索。`MEMORY_GATE_MODE=off`（默认）表示不做自动检索，
+  因此正常对话零额外 LLM 调用。
+- 不记 ERP 已有的数据（金额、库存、BOM、订单明细）；查询结果随时可重做。
+
+因此默认配置下，记忆系统在对话过程中不产生任何 LLM 调用：
+每轮既不写 journal，也不跑检索门控，也不做后台蒸馏。
+
+开启自动整合（`MEMORY_AUTO_CONSOLIDATE=true`）后才会恢复
+`turns → worker → facts/episode` 的后台蒸馏路径。
 
 其余持久化：
 

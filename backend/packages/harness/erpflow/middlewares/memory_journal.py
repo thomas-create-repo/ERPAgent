@@ -9,8 +9,8 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, Runtime
 from ..log_utils import middleware_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG, MemoryConfig
 from ..memory.repository import MemoryRepository
-from ..run_config import current_thread_id
 from ..memory.worker import MemoryWorker
+from ..run_config import current_thread_id
 
 _TOOL_OUTPUT_CHARS = 200
 
@@ -78,7 +78,8 @@ class MemoryJournalMiddleware(AgentMiddleware[AgentState[Any], None, Any]):
     def after_agent(
         self, state: AgentState[Any], runtime: Runtime[None]
     ) -> dict[str, Any] | None:
-        if self._repo is None:
+        # 默认不写 turn：只有开启自动整合时才需要原始对话日志。
+        if self._repo is None or not self._config.auto_consolidate:
             return None
         try:
             messages = state.get("messages", []) if isinstance(state, dict) else []

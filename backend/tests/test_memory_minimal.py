@@ -178,7 +178,9 @@ def test_journal_middleware_appends_turn(monkeypatch):
     monkeypatch.setattr(journal, "current_thread_id", lambda runtime=None: "thread-1")
     monkeypatch.setattr(journal.MemoryWorker, "ensure_started", lambda *a, **k: None)
 
-    middleware = journal.MemoryJournalMiddleware(Repo(), "u1", MemoryConfig())
+    middleware = journal.MemoryJournalMiddleware(
+        Repo(), "u1", MemoryConfig(auto_consolidate=True)
+    )
     middleware.after_agent(
         {"messages": [HumanMessage(content="华胜在哪"), AIMessage(content="在宁波")]},
         None,
@@ -204,3 +206,25 @@ def test_preferences_block_is_scoped():
     all_prefs = build_preferences_block(repo, "u1")
     assert "output_format = html" in all_prefs
     assert "data_labels = inline" in all_prefs
+
+
+def test_journal_disabled_by_default_does_not_write():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    import erpflow.middlewares.memory_journal as journal
+
+    class Repo:
+        def append_turn(self, *args):
+            raise AssertionError("auto_consolidate off must not write turns")
+
+    middleware = journal.MemoryJournalMiddleware(Repo(), "u1", MemoryConfig())
+    assert middleware.after_agent(
+        {"messages": [HumanMessage(content="hi"), AIMessage(content="ok")]},
+        None,
+    ) is None
+
+
+def test_worker_not_started_when_auto_consolidate_off():
+    from erpflow.memory.worker import MemoryWorker
+
+    assert MemoryWorker.ensure_started(object(), MemoryConfig()) is None

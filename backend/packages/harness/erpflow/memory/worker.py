@@ -29,7 +29,7 @@ def _age_seconds(value) -> float:
 
 
 class MemoryWorker:
-    _instance: "MemoryWorker | None" = None
+    _instance: MemoryWorker | None = None
     _lock = threading.Lock()
 
     def __init__(self, repo: MemoryRepository, config: MemoryConfig | None = None) -> None:
@@ -41,7 +41,8 @@ class MemoryWorker:
 
     @classmethod
     def ensure_started(cls, repo: MemoryRepository, config: MemoryConfig | None = None):
-        if repo is None or not (config or DEFAULT_MEMORY_CONFIG).enabled:
+        cfg = config or DEFAULT_MEMORY_CONFIG
+        if repo is None or not cfg.enabled or not cfg.auto_consolidate:
             return None
         with cls._lock:
             if cls._instance is None:
