@@ -5,6 +5,9 @@
     display_messages  前端展示消息（用户可见的对话记录）
     harness_traces    阶段流转记录（可观测/审计）
 
+删除会话时还必须清理 LangGraph checkpoint 三张表，否则服务端 thread
+会留下孤立的 checkpoint，持续占用空间并在统计里表现为重复会话。
+
 这里只做数据访问，不含任何 Agent 生命周期或 HTTP 语义。
 """
 
@@ -16,6 +19,7 @@ from datetime import datetime
 from psycopg.types.json import Jsonb
 
 from app.repositories.postgres import get_pool
+from app.services.langgraph_client import server_thread_id
 from erpflow.config import AGENT_DB_SCHEMA
 
 
@@ -89,10 +93,22 @@ async def get_conversation_user_id(thread_id: str) -> str | None:
 
 
 async def delete_conversation(thread_id: str) -> None:
-    """硬删除会话及其消息、追踪（不可恢复）。"""
+    """硬删除会话及其消息、追踪和 LangGraph checkpoint（不可恢复）。"""
     pool = await get_pool()
+    # LangGraph checkpoint 用 client thread id 的 UUID5，不是原始字符串。
+    checkpoint_thread_id = server_thread_id(thread_id)
     async with pool.connection() as conn:
         async with conn.cursor() as cur:
+            # 先清 checkpoint 子表，避免留下无法从 UI 访问、却持续占空间的 thread。
+            for table in (
+                "checkpoint_writes",
+                "checkpoint_blobs",
+                "checkpoints",
+            ):
+                await cur.execute(
+                    f"DELETE FROM {_table(table)} WHERE thread_id = %s",
+                    (checkpoint_thread_id,),
+                )
             await cur.execute(
                 f"DELETE FROM {_table('conversations')} WHERE thread_id = %s",
                 (thread_id,),
