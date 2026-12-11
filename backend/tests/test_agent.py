@@ -9,7 +9,7 @@ import pytest
 from erpflow.config import load_env
 
 # 手动验收脚本：默认不在单测里跑（缺服务时不必红灯，也避免误连外网/真实模型）
-pytestmark = pytest.mark.skip(reason="需要 Docker + PostgreSQL + 真实 LLM，属于手动验收脚本（见 evals/ 与 docs/AGENT_LIVE_TESTS_*.md）")
+pytestmark = pytest.mark.skip(reason="需要 Docker + PostgreSQL + 真实 LLM，属于手动验收脚本（见 evals/README.md）")
 
 load_env()
 

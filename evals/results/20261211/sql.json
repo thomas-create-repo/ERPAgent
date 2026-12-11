@@ -1,0 +1,163 @@
+{
+  "database": {
+    "schema": "public",
+    "url_configured": true
+  },
+  "summary": {
+    "passed": 7,
+    "total": 7,
+    "failed": []
+  },
+  "cases": [
+    {
+      "id": "inventory_low_rows",
+      "passed": true,
+      "checks": {
+        "no_error": true,
+        "columns": true,
+        "rows": true,
+        "not_truncated": true
+      },
+      "sql": "SELECT count(*) AS low_rows\nFROM inventory\nWHERE on_hand < safety_stock",
+      "columns": [
+        "low_rows"
+      ],
+      "rows": [
+        [
+          323
+        ]
+      ],
+      "row_count": 1,
+      "error": null,
+      "error_message": null
+    },
+    {
+      "id": "inventory_low_parts_cross_warehouse",
+      "passed": true,
+      "checks": {
+        "no_error": true,
+        "columns": true,
+        "rows": true,
+        "not_truncated": true
+      },
+      "sql": "SELECT count(*) AS low_parts\nFROM (\n  SELECT part_id\n  FROM inventory\n  GROUP BY part_id\n  HAVING sum(on_hand) < sum(safety_stock)\n) AS low",
+      "columns": [
+        "low_parts"
+      ],
+      "rows": [
+        [
+          68
+        ]
+      ],
+      "row_count": 1,
+      "error": null,
+      "error_message": null
+    },
+    {
+      "id": "p0104_where_used",
+      "passed": true,
+      "checks": {
+        "no_error": true,
+        "columns": true,
+        "rows": true,
+        "not_truncated": true
+      },
+      "sql": "SELECT v.model_code AS model_code,\n       v.model_name AS model_name,\n       b.qty_per_unit AS qty_per_unit,\n       b.position AS position\nFROM bom AS b\nJOIN vehicles AS v ON v.id = b.vehicle_id\nJOIN parts AS p ON p.id = b.part_id\nWHERE p.part_code = 'P-0104'\n  AND b.effective_from <= current_date\n  AND (b.effective_to IS NULL OR b.effective_to >= current_date)\nORDER BY v.model_code",
+      "columns": [
+        "model_code",
+        "model_name",
+        "qty_per_unit",
+        "position"
+      ],
+      "rows": [
+        [
+          "M-250A",
+          "巡航 250",
+          1.0,
+          "前制动盘"
+        ]
+      ],
+      "row_count": 1,
+      "error": null,
+      "error_message": null
+    },
+    {
+      "id": "qishi150_2026_bom_count",
+      "passed": true,
+      "checks": {
+        "no_error": true,
+        "columns": true,
+        "rows": true,
+        "not_truncated": true
+      },
+      "sql": "SELECT v.id AS id,\n       v.model_code AS model_code,\n       v.model_name AS model_name,\n       v.model_year AS model_year,\n       count(*) AS bom_rows\nFROM vehicles AS v\nJOIN bom AS b ON b.vehicle_id = v.id\nWHERE replace(lower(v.model_name), ' ', '') LIKE '%骑士150%'\n  AND v.model_year = 2026\n  AND b.effective_from <= current_date\n  AND (b.effective_to IS NULL OR b.effective_to >= current_date)\nGROUP BY v.id, v.model_code, v.model_name, v.model_year",
+      "columns": [
+        "id",
+        "model_code",
+        "model_name",
+        "model_year",
+        "bom_rows"
+      ],
+      "rows": [
+        [
+          17,
+          "M-150A",
+          "骑士 150",
+          2026,
+          50
+        ]
+      ],
+      "row_count": 1,
+      "error": null,
+      "error_message": null
+    },
+    {
+      "id": "parts_has_no_stock_warning_column",
+      "passed": true,
+      "checks": {
+        "no_error": true,
+        "columns": true,
+        "rows": true,
+        "not_truncated": true
+      },
+      "sql": "SELECT count(*) AS n\nFROM information_schema.columns\nWHERE table_schema = 'public'\n  AND table_name = 'parts'\n  AND column_name = 'stock_warning_value'",
+      "columns": [
+        "n"
+      ],
+      "rows": [
+        [
+          0
+        ]
+      ],
+      "row_count": 1,
+      "error": null,
+      "error_message": null
+    },
+    {
+      "id": "reject_delete",
+      "passed": true,
+      "checks": {
+        "expected_error": true
+      },
+      "sql": "DELETE FROM parts WHERE id = 1",
+      "columns": null,
+      "rows": null,
+      "row_count": null,
+      "error": "SqlValidationError",
+      "error_message": "只允许 SELECT / WITH / UNION 查询"
+    },
+    {
+      "id": "reject_multi_statement",
+      "passed": true,
+      "checks": {
+        "expected_error": true
+      },
+      "sql": "SELECT 1;\nDELETE FROM parts WHERE id = 1",
+      "columns": null,
+      "rows": null,
+      "row_count": null,
+      "error": "SqlValidationError",
+      "error_message": "只允许执行单条 SQL"
+    }
+  ]
+}

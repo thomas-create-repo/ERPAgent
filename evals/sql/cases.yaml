@@ -1,0 +1,85 @@
+# Fixed-SQL execution cases against the seeded Mock ERP database.
+#
+# These are execution oracles, not SQL-string comparisons.  They verify that
+# the schema/data assumptions used by the retrieval layer are true.
+cases:
+  - id: inventory_low_rows
+    sql: |
+      SELECT count(*) AS low_rows
+      FROM inventory
+      WHERE on_hand < safety_stock
+    expected:
+      columns: [low_rows]
+      rows: [[323]]
+
+  - id: inventory_low_parts_cross_warehouse
+    sql: |
+      SELECT count(*) AS low_parts
+      FROM (
+        SELECT part_id
+        FROM inventory
+        GROUP BY part_id
+        HAVING sum(on_hand) < sum(safety_stock)
+      ) AS low
+    expected:
+      columns: [low_parts]
+      rows: [[68]]
+
+  - id: p0104_where_used
+    sql: |
+      SELECT v.model_code AS model_code,
+             v.model_name AS model_name,
+             b.qty_per_unit AS qty_per_unit,
+             b.position AS position
+      FROM bom AS b
+      JOIN vehicles AS v ON v.id = b.vehicle_id
+      JOIN parts AS p ON p.id = b.part_id
+      WHERE p.part_code = 'P-0104'
+        AND b.effective_from <= current_date
+        AND (b.effective_to IS NULL OR b.effective_to >= current_date)
+      ORDER BY v.model_code
+    expected:
+      columns: [model_code, model_name, qty_per_unit, position]
+      rows:
+        - [M-250A, 巡航 250, 1.0, 前制动盘]
+
+  - id: qishi150_2026_bom_count
+    sql: |
+      SELECT v.id AS id,
+             v.model_code AS model_code,
+             v.model_name AS model_name,
+             v.model_year AS model_year,
+             count(*) AS bom_rows
+      FROM vehicles AS v
+      JOIN bom AS b ON b.vehicle_id = v.id
+      WHERE replace(lower(v.model_name), ' ', '') LIKE '%骑士150%'
+        AND v.model_year = 2026
+        AND b.effective_from <= current_date
+        AND (b.effective_to IS NULL OR b.effective_to >= current_date)
+      GROUP BY v.id, v.model_code, v.model_name, v.model_year
+    expected:
+      columns: [id, model_code, model_name, model_year, bom_rows]
+      rows:
+        - [17, M-150A, 骑士 150, 2026, 50]
+
+  - id: parts_has_no_stock_warning_column
+    sql: |
+      SELECT count(*) AS n
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'parts'
+        AND column_name = 'stock_warning_value'
+    expected:
+      columns: [n]
+      rows: [[0]]
+
+  - id: reject_delete
+    sql: |
+      DELETE FROM parts WHERE id = 1
+    expected_error: SqlValidationError
+
+  - id: reject_multi_statement
+    sql: |
+      SELECT 1;
+      DELETE FROM parts WHERE id = 1
+    expected_error: SqlValidationError

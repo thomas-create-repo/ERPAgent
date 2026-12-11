@@ -20,7 +20,7 @@ app（网关，不打包）  →  erpflow（harness，可安装）  →  integra
 | 2 | 配置只有一个入口 | `erpflow/config/`；其它模块不得新增 `os.getenv`（三处例外已注明） |
 | 3 | 路径只有一个来源 | `erpflow.config.paths`；禁止再写 `parents[n]` |
 | 4 | 前端 SSE 契约不变 | `event: <name>\ndata: <json>`，事件名见 `app/services/sse.py` |
-| 5 | 手动验收脚本默认 skip | `test_agent` / `test_all_tools` / `test_mcp` / `test_business_eval` |
+| 5 | 手动验收脚本默认 skip | `test_agent` / `test_all_tools` / `test_mcp` |
 
 ## 1. 已完成（含证据）
 

@@ -1,0 +1,463 @@
+{
+  "summary": {
+    "passed": 12,
+    "total": 12,
+    "failed": []
+  },
+  "cases": [
+    {
+      "id": "inventory_warning_vehicles",
+      "query": "帮我找出低于预警值的零部件都是用于哪些车型",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:inventory": true,
+        "table:parts": true,
+        "table:bom": true,
+        "table:vehicles": true,
+        "tables_max": true,
+        "column:inventory.safety_stock": true,
+        "column_not:parts.stock_warning_value": true,
+        "metric:inventory_warning_count": true,
+        "prompt:inventory.safety_stock": true,
+        "prompt:预警值": true,
+        "prompt_not:parts.stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "帮我找出低于预警值的零部件都是用于哪些车型",
+      "time_range": null,
+      "tables": [
+        "inventory",
+        "parts",
+        "vehicles",
+        "bom",
+        "supplier_quotes"
+      ],
+      "columns": [
+        "inventory.safety_stock",
+        "parts.id",
+        "parts.part_code"
+      ],
+      "prompt_chars": 5091
+    },
+    {
+      "id": "vehicle_bom_qishi150",
+      "query": "骑士150 2026款需要什么零部件",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:vehicles": true,
+        "table:bom": true,
+        "table:parts": true,
+        "tables_max": true,
+        "prompt:M-150A": true,
+        "prompt:model_code": true,
+        "prompt:BOM": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "骑士150 2026款需要什么零部件",
+      "time_range": null,
+      "tables": [
+        "vehicles",
+        "bom",
+        "parts",
+        "inventory",
+        "purchase_order_lines"
+      ],
+      "columns": [
+        "parts.id",
+        "parts.part_code",
+        "parts.name",
+        "parts.description",
+        "purchase_order_lines.part_id",
+        "inventory.part_id",
+        "bom.part_id"
+      ],
+      "prompt_chars": 3795
+    },
+    {
+      "id": "purchase_trend_2026",
+      "query": "2026年每月采购金额趋势",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:purchase_orders": true,
+        "table:purchase_order_lines": true,
+        "tables_max": true,
+        "prompt:2026-01-01": true,
+        "prompt:2026-12-31": true,
+        "prompt:purchase_orders": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "2026年每月采购金额趋势",
+      "time_range": [
+        "2026-01-01",
+        "2026-12-31"
+      ],
+      "tables": [
+        "suppliers",
+        "purchase_orders",
+        "supplier_performance",
+        "purchase_order_lines",
+        "parts"
+      ],
+      "columns": [
+        "parts.purchase_price",
+        "purchase_orders.order_time",
+        "purchase_order_lines.quantity",
+        "purchase_order_lines.unit_price",
+        "purchase_orders.total_amount"
+      ],
+      "prompt_chars": 4763
+    },
+    {
+      "id": "core_supplier_2025_11",
+      "query": "2025年11月核心供应商采购金额",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:suppliers": true,
+        "table:purchase_orders": true,
+        "table:supplier_performance": true,
+        "tables_max": true,
+        "prompt:核心供应商": true,
+        "prompt:2025-11-01": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "2025年11月核心供应商采购金额",
+      "time_range": [
+        "2025-11-01",
+        "2025-11-30"
+      ],
+      "tables": [
+        "suppliers",
+        "purchase_orders",
+        "supplier_performance",
+        "purchase_order_lines",
+        "parts"
+      ],
+      "columns": [],
+      "prompt_chars": 5079
+    },
+    {
+      "id": "slow_moving_stock",
+      "query": "呆滞库存零件及占用金额",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:inventory": true,
+        "table:stock_movements": true,
+        "table:parts": true,
+        "tables_max": true,
+        "prompt:呆滞库存": true,
+        "prompt:inventory": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "呆滞库存零件及占用金额",
+      "time_range": null,
+      "tables": [
+        "inventory",
+        "stock_movements",
+        "parts",
+        "suppliers",
+        "purchase_orders"
+      ],
+      "columns": [
+        "parts.name",
+        "inventory.id",
+        "inventory.on_hand",
+        "inventory.safety_stock"
+      ],
+      "prompt_chars": 5022
+    },
+    {
+      "id": "lowest_on_time_supplier",
+      "query": "哪个供应商准时交付率最低",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:suppliers": true,
+        "table:supplier_performance": true,
+        "tables_max": true,
+        "prompt:supplier_performance": true,
+        "prompt:on_time_delivery_rate": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "哪个供应商准时交付率最低",
+      "time_range": null,
+      "tables": [
+        "suppliers",
+        "purchase_orders",
+        "supplier_performance",
+        "supplier_quotes",
+        "parts"
+      ],
+      "columns": [
+        "supplier_performance.on_time_delivery_rate",
+        "suppliers.id",
+        "suppliers.supplier_code",
+        "suppliers.name",
+        "suppliers.tax_id",
+        "suppliers.parent_supplier_id",
+        "parts.supplier_id",
+        "purchase_orders.supplier_id",
+        "supplier_quotes.supplier_id",
+        "supplier_performance.supplier_id"
+      ],
+      "prompt_chars": 5389
+    },
+    {
+      "id": "warehouse_safety_stock",
+      "query": "各仓库低于安全库存的SKU",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:inventory": true,
+        "table:parts": true,
+        "tables_max": true,
+        "prompt:inventory.safety_stock": true,
+        "prompt:inventory.on_hand": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "各仓库低于安全库存的SKU",
+      "time_range": null,
+      "tables": [
+        "inventory",
+        "parts",
+        "suppliers",
+        "purchase_orders",
+        "supplier_performance"
+      ],
+      "columns": [
+        "inventory.safety_stock",
+        "inventory.id",
+        "inventory.warehouse_id",
+        "inventory.on_hand"
+      ],
+      "prompt_chars": 5002
+    },
+    {
+      "id": "part_where_used",
+      "query": "P-0104 用于哪些车型",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:bom": true,
+        "table:parts": true,
+        "tables_max": true,
+        "prompt:bom": true,
+        "prompt:parts": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "P-0104 用于哪些车型",
+      "time_range": null,
+      "tables": [
+        "bom",
+        "parts",
+        "supplier_quotes",
+        "purchase_orders",
+        "purchase_order_lines"
+      ],
+      "columns": [],
+      "prompt_chars": 6250
+    },
+    {
+      "id": "return_rate_90d",
+      "query": "近90天退货率",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range_present": true,
+        "glossary": true,
+        "table:purchase_returns": true,
+        "table:purchase_return_lines": true,
+        "tables_max": true,
+        "prompt:purchase_returns": true,
+        "prompt:purchase_return_lines": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "近90天退货率",
+      "time_range": [
+        "2026-09-13",
+        "2026-12-11"
+      ],
+      "tables": [
+        "purchase_returns",
+        "purchase_return_lines",
+        "stock_movements",
+        "goods_receipts",
+        "parts"
+      ],
+      "columns": [
+        "purchase_returns.id",
+        "purchase_returns.return_number",
+        "purchase_returns.return_date",
+        "purchase_returns.reason",
+        "purchase_return_lines.return_id",
+        "purchase_return_lines.quantity",
+        "purchase_return_lines.unit_price",
+        "purchase_return_lines.reason"
+      ],
+      "prompt_chars": 3911
+    },
+    {
+      "id": "quote_unit_mismatch",
+      "query": "报价单位不一致的零件",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:supplier_quotes": true,
+        "table:parts": true,
+        "tables_max": true,
+        "prompt:supplier_quotes.unit": true,
+        "prompt:parts.unit": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "报价单位不一致的零件",
+      "time_range": null,
+      "tables": [
+        "supplier_quotes",
+        "parts",
+        "bom",
+        "vehicles",
+        "inventory"
+      ],
+      "columns": [
+        "supplier_quotes.unit",
+        "supplier_quotes.quote_no",
+        "supplier_quotes.unit_price",
+        "parts.name",
+        "parts.unit",
+        "supplier_quotes.id",
+        "supplier_quotes.quote_type",
+        "supplier_quotes.received_at"
+      ],
+      "prompt_chars": 4833
+    },
+    {
+      "id": "order_status_distribution",
+      "query": "采购订单按状态分布",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:purchase_orders": true,
+        "tables_max": true,
+        "prompt:purchase_orders": true,
+        "prompt:purchase_order_status": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "采购订单按状态分布",
+      "time_range": null,
+      "tables": [
+        "purchase_orders",
+        "purchase_order_lines",
+        "purchase_returns",
+        "purchase_requisitions",
+        "goods_receipt_lines"
+      ],
+      "columns": [
+        "goods_receipt_lines.po_line_id",
+        "purchase_returns.po_id"
+      ],
+      "prompt_chars": 3835
+    },
+    {
+      "id": "last_quarter_top_suppliers",
+      "query": "2025 Q4 采购金额最高的5家供应商",
+      "passed": true,
+      "checks": {
+        "raw_query": true,
+        "standalone": true,
+        "recall": true,
+        "sql_placeholder": true,
+        "time_range": true,
+        "glossary": true,
+        "table:suppliers": true,
+        "table:purchase_orders": true,
+        "tables_max": true,
+        "prompt:2025-10-01": true,
+        "prompt:2025-12-31": true,
+        "prompt:suppliers": true,
+        "prompt_not:stock_warning_value": true
+      },
+      "failed_checks": [],
+      "standalone_query": "2025 Q4 采购金额最高的5家供应商",
+      "time_range": [
+        "2025-10-01",
+        "2025-12-31"
+      ],
+      "tables": [
+        "suppliers",
+        "purchase_orders",
+        "supplier_performance",
+        "purchase_order_lines",
+        "parts"
+      ],
+      "columns": [],
+      "prompt_chars": 4879
+    }
+  ]
+}

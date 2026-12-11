@@ -1,0 +1,146 @@
+# Conversation-history evaluation cases.
+#
+# `turns` is the compact conversation block the main agent attaches to a
+# `task(description=...)` call. `current` is the user's latest message.
+# `status: pending` means: this is the desired behavior, but the current
+# context-management implementation is not ready yet. Pending cases are
+# reported, never silently counted as passed.
+cases:
+  - id: time_followup
+    status: active
+    current: 那上个月呢？
+    turns:
+      - role: user
+        text: 今年每月采购金额趋势
+      - role: assistant
+        text: 已查询 2026 年 1-10 月采购金额趋势。
+    expected:
+      standalone_contains: [今年每月采购金额趋势]
+      time_range: [2026-11-01, 2026-11-30]
+      glossary_terms: [采购金额]
+      tables_include: [purchase_orders]
+      tables_max: 5
+      prompt_contains: [2026-11-01, 采购金额]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: entity_followup
+    status: active
+    current: 那核心供应商呢？
+    turns:
+      - role: user
+        text: 今年每月采购金额趋势
+      - role: assistant
+        text: 已查询 2026 年 1-10 月采购金额趋势。
+    expected:
+      standalone_contains: [今年每月采购金额趋势, 核心供应商]
+      glossary_terms: [核心供应商, 采购金额]
+      tables_include: [suppliers, purchase_orders, supplier_performance]
+      tables_max: 5
+      prompt_contains: [核心供应商]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: topic_followup
+    status: active
+    current: 那库存呢？
+    turns:
+      - role: user
+        text: P-0104 用于哪些车型
+      - role: assistant
+        text: P-0104 用于巡航 250（M-250A），装配位置为前制动盘。
+    expected:
+      standalone_contains: [P-0104]
+      time_range: null
+      glossary_terms: []
+      tables_include: [inventory, parts, bom, vehicles]
+      tables_max: 5
+      prompt_contains: [inventory, parts]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: baseline_inventory
+    status: active
+    current: 各仓库低于安全库存的SKU
+    turns: []
+    expected:
+      standalone_contains: [各仓库低于安全库存的SKU]
+      time_range: null
+      glossary_terms: [预警值]
+      tables_include: [inventory, parts]
+      tables_max: 5
+      prompt_contains: [inventory.safety_stock, inventory.on_hand]
+      prompt_forbidden: [stock_warning_value]
+
+  # Known gap: the current parser only keeps the immediately preceding user
+  # question, so a second constraint turn drops the base question.
+  - id: two_hop_filter
+    status: pending
+    reason: 当前 _standalone_query 只取上一个用户问题，丢失第一轮“核心供应商采购金额”。
+    current: 那上季度呢？
+    turns:
+      - role: user
+        text: 2026年核心供应商采购金额
+      - role: user
+        text: 只看华东区
+      - role: assistant
+        text: 已按华东区过滤。
+    expected:
+      standalone_contains: [2026年核心供应商采购金额, 华东区]
+      time_range: [2026-07-01, 2026-09-30]
+      glossary_terms: [核心供应商, 采购金额]
+      tables_include: [suppliers, purchase_orders]
+      tables_max: 5
+
+  # Known gap: assistant answers are not used as an antecedent source.
+  - id: assistant_antecedent
+    status: pending
+    reason: 当前 parse_recent_turns 忽略助手回答，实体只存在于助手消息时丢失。
+    current: 那库存呢？
+    turns:
+      - role: user
+        text: 查一下价格
+      - role: assistant
+        text: P-0104 是前制动盘，当前有效报价为 43 元。
+    expected:
+      standalone_contains: [P-0104]
+      tables_include: [inventory, parts, bom, vehicles]
+      tables_max: 5
+
+  # Known gap: the default window is 6 messages; the first turn is dropped.
+  - id: window_7_messages
+    status: pending
+    reason: 默认 _MAX_TURNS=6，超过后第一轮实体从上下文消失。
+    current: 那库存呢？
+    turns:
+      - role: user
+        text: P-0104 用于哪些车型
+      - role: assistant
+        text: 用于巡航 250。
+      - role: user
+        text: 那采购金额呢？
+      - role: assistant
+        text: 已查询采购金额。
+      - role: user
+        text: 那供应商呢？
+      - role: assistant
+        text: 已查询供应商。
+      - role: user
+        text: 那交期呢？
+    expected:
+      standalone_contains: [P-0104]
+      tables_include: [inventory, parts, bom, vehicles]
+      tables_max: 5
+
+  # Known gap: retrieval of the correction is correct, but selected tables are
+  # empty because the canonical question loses the business nouns.
+  - id: correction_turn
+    status: pending
+    reason: “不是2025，是2026年11月”改写了时间，但丢掉了“核心供应商采购金额”的召回目标。
+    current: 不是2025，是2026年11月
+    turns:
+      - role: user
+        text: 2025年11月核心供应商采购金额
+      - role: assistant
+        text: 已查询 2025 年 11 月。
+    expected:
+      time_range: [2026-11-01, 2026-11-30]
+      tables_include: [suppliers, purchase_orders, supplier_performance]
+      tables_max: 5

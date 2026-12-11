@@ -1,0 +1,123 @@
+cases:
+  - id: inventory_warning_vehicles
+    query: 帮我找出低于预警值的零部件都是用于哪些车型
+    expected:
+      glossary_terms: [预警值]
+      time_range: null
+      tables_include: [inventory, parts, bom, vehicles]
+      tables_max: 5
+      metrics_include: [inventory_warning_count]
+      columns_include: [inventory.safety_stock]
+      columns_exclude: [parts.stock_warning_value]
+      prompt_contains: [inventory.safety_stock, 预警值]
+      prompt_forbidden: [parts.stock_warning_value]
+
+  - id: vehicle_bom_qishi150
+    query: 骑士150 2026款需要什么零部件
+    expected:
+      glossary_terms: [骑士150]
+      time_range: null
+      tables_include: [vehicles, bom, parts]
+      tables_max: 5
+      prompt_contains: [M-150A, model_code, BOM]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: purchase_trend_2026
+    query: 2026年每月采购金额趋势
+    expected:
+      glossary_terms: [采购金额]
+      time_range: [2026-01-01, 2026-12-31]
+      tables_include: [purchase_orders, purchase_order_lines]
+      tables_max: 5
+      prompt_contains: [2026-01-01, 2026-12-31, purchase_orders]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: core_supplier_2025_11
+    query: 2025年11月核心供应商采购金额
+    expected:
+      glossary_terms: [核心供应商, 采购金额]
+      time_range: [2025-11-01, 2025-11-30]
+      tables_include: [suppliers, purchase_orders, supplier_performance]
+      tables_max: 5
+      prompt_contains: [核心供应商, 2025-11-01]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: slow_moving_stock
+    query: 呆滞库存零件及占用金额
+    expected:
+      glossary_terms: [呆滞库存]
+      time_range: null
+      tables_include: [inventory, stock_movements, parts]
+      tables_max: 5
+      prompt_contains: [呆滞库存, inventory]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: lowest_on_time_supplier
+    query: 哪个供应商准时交付率最低
+    expected:
+      glossary_terms: [准时交付率]
+      time_range: null
+      tables_include: [suppliers, supplier_performance]
+      tables_max: 5
+      prompt_contains: [supplier_performance, on_time_delivery_rate]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: warehouse_safety_stock
+    query: 各仓库低于安全库存的SKU
+    expected:
+      glossary_terms: [预警值]
+      time_range: null
+      tables_include: [inventory, parts]
+      tables_max: 5
+      prompt_contains: [inventory.safety_stock, inventory.on_hand]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: part_where_used
+    query: P-0104 用于哪些车型
+    expected:
+      glossary_terms: []
+      time_range: null
+      tables_include: [bom, parts]
+      tables_max: 5
+      prompt_contains: [bom, parts]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: return_rate_90d
+    query: 近90天退货率
+    expected:
+      glossary_terms: []
+      time_range_present: true
+      tables_include: [purchase_returns, purchase_return_lines]
+      tables_max: 5
+      prompt_contains: [purchase_returns, purchase_return_lines]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: quote_unit_mismatch
+    query: 报价单位不一致的零件
+    expected:
+      glossary_terms: []
+      time_range: null
+      tables_include: [supplier_quotes, parts]
+      tables_max: 5
+      prompt_contains: [supplier_quotes.unit, parts.unit]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: order_status_distribution
+    query: 采购订单按状态分布
+    expected:
+      glossary_terms: []
+      time_range: null
+      tables_include: [purchase_orders]
+      tables_max: 5
+      prompt_contains: [purchase_orders, purchase_order_status]
+      prompt_forbidden: [stock_warning_value]
+
+  - id: last_quarter_top_suppliers
+    query: 2025 Q4 采购金额最高的5家供应商
+    expected:
+      glossary_terms: [采购金额]
+      time_range: [2025-10-01, 2025-12-31]
+      tables_include: [suppliers, purchase_orders]
+      tables_max: 5
+      prompt_contains: [2025-10-01, 2025-12-31, suppliers]
+      prompt_forbidden: [stock_warning_value]
