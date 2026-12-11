@@ -28,7 +28,6 @@ from ..config import (
 )
 from ..log_utils import agent_logger
 from ..memory.config import DEFAULT_MEMORY_CONFIG
-from ..memory.injection import MEMORY_SLOT
 from ..memory.preferences import PREFERENCES_SLOT
 from ..memory.repository import get_memory_repository
 from ..prompts import get_prompt
@@ -51,9 +50,6 @@ _MAIN_TOOL_ALLOWLIST = frozenset(
         "web_fetch",
         "install_skill",
         "list_user_skills",
-        "read_memory",
-        "remember",
-        "manage_memory",
         "set_preference",
         "manage_preference",
     }
@@ -220,27 +216,16 @@ def create_main_agent(
 
     all_tools = mcp_tools + custom_tools
 
-    # 极简跨会话记忆：事实 + 近期经历，没有偏好抽取/画像/确认队列。
+    # 跨会话只保留用户偏好（配置）；会话上下文交给 checkpointer。
     memory_repo = (
         get_memory_repository(DEFAULT_MEMORY_CONFIG)
         if DEFAULT_MEMORY_CONFIG.enabled
         else None
     )
     if memory_repo is not None:
-        from ..memory.tools import (
-            manage_memory,
-            manage_preference,
-            read_memory,
-            remember,
-            set_preference,
-        )
-        custom_tools.extend([
-            read_memory,
-            remember,
-            manage_memory,
-            set_preference,
-            manage_preference,
-        ])
+        from ..memory.tools import manage_preference, set_preference
+
+        custom_tools.extend([set_preference, manage_preference])
         all_tools = mcp_tools + custom_tools
 
     # ===== 3.5 DataAgent 只读工具（只给 sql-analyst） =====
@@ -366,18 +351,11 @@ def create_main_agent(
     from ..middlewares.tools_summarization import ToolsSummarizationMiddleware
     from ..middlewares.user_skills_restore import UserSkillsRestoreMiddleware
 
-    memory_before: list[Any] = []
-    memory_after: list[Any] = []
+    preference_before: list[Any] = []
     if memory_repo is not None:
-        from ..middlewares.memory_journal import MemoryJournalMiddleware
-        from ..middlewares.memory_retrieval import MemoryRetrievalMiddleware
+        from ..middlewares.preference import PreferenceMiddleware
 
-        memory_before = [
-            MemoryRetrievalMiddleware(memory_repo, user_context.user_id)
-        ]
-        memory_after = [
-            MemoryJournalMiddleware(memory_repo, user_context.user_id)
-        ]
+        preference_before = [PreferenceMiddleware(memory_repo, user_context.user_id)]
 
     # 注意：create_deep_agent 内部已自动添加：
     # - SummarizationMiddleware（自动摘要 + compact_conversation 工具）
@@ -447,12 +425,11 @@ def create_main_agent(
         ),                                                            # 2. write_todos（前端 plan 依赖）
         HarnessPhaseMiddleware(),                                     # 2.5 阶段状态机（不审查）
         OrderIntakeMiddleware(router_model=intent_llm),                # 3.5 订单意图路由 + 缺字段确定性中断
-        *memory_before,
+        *preference_before,
         ProgressiveSkillsMiddleware(skill_catalog),
         skills_sync_middleware,                                       # 4. 基础 Skills 同步
         user_skills_restore_middleware,                               # 5. 用户 Skills 恢复
         ToolsSummarizationMiddleware(),                               # 6. 摘要监控
-        *memory_after,
         SandboxCircuitBreakerMiddleware(failure_threshold=3, recovery_timeout=60),  # 7. 熔断器
         # 结果审查（RubricMiddleware）已移除：不再自动重写用户答案。
         # --- 框架内置中间件（调用限制）---
@@ -464,9 +441,6 @@ def create_main_agent(
     # 用逐项替换而不是 str.format：提示词里可能包含 LaTeX 花括号（如 \sqrt{d_k}），
     # str.format 会把 {d_k} 误当成占位符并抛 KeyError。
     system_prompt = get_prompt("agent/main")
-    system_prompt = system_prompt.replace(
-        MEMORY_SLOT, MEMORY_SLOT if memory_repo is not None else ""
-    )
     system_prompt = system_prompt.replace(
         PREFERENCES_SLOT, PREFERENCES_SLOT if memory_repo is not None else ""
     )

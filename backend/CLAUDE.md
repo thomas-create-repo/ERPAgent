@@ -51,7 +51,7 @@ erpflow  →  app     禁止
 | `checkpointer.py` | checkpointer 工厂：PostgreSQL 优先，失败回退 InMemorySaver |
 | `agent/` | `build.py` Agent 装配（LLM + 沙箱 + 工具 + 子 Agent + 中间件 + 提示词）；`bootstrap.py` 沙箱引导（只传 `skills/` + `erpflow/`） |
 | `skills/` | 技能加载与渐进披露（`progressive.py`）；技能数据在 `backend/skills/` |
-| `memory/` | 极简跨会话记忆：facts + episodes + turns；无偏好抽取/画像/审核队列 |
+| `memory/` | 跨会话只存用户偏好（scope + key + value）；会话上下文交给 checkpointer |
 | `middlewares/` | 每个关注点一个中间件 |
 | `middlewares/phase.py` | 阶段状态机（planning / executing / result） |
 | `backends/` | 沙箱：`sandbox_manager`(状态机) `sandbox_entry`(条目+建容器) `sandbox_cache`(PostgreSQL 映射) `sandbox_reaper`(孤儿清理) `pool_maintenance`(补池) `artifact_service`(RustFS 产物/上传持久化) |
@@ -90,7 +90,7 @@ erpflow  →  app     禁止
    `test_<x>_router` = 网关、`test_<feature>` = 常规）；不写 `sys.path` 补丁，路径统一在 `conftest.py`。
 6. **文档同步**：改结构/命令时同步 `README.md` 与本文件。
 7. **测试**：`uv run pytest tests/` 应当全绿。需要真实 ERP / LLM / Docker / MCP Server 的脚本
-   （`test_agent`、`test_all_tools`、`test_mcp`、`test_business_eval`）在文件顶部用
+   （`test_agent`、`test_all_tools`、`test_mcp`）在文件顶部用
    `pytestmark = pytest.mark.skip(...)` 标注，手动验证时加 `--no-skip` 不生效——
    直接单独 `pytest <file>` 也不会跑，请用 `evals/` 或注释掉标记后运行。
 8. **追踪**：`LANGSMITH_TRACING` 默认关闭（settings 里显式建模）；测试由 `conftest.py` 强制关掉。

@@ -109,7 +109,7 @@ export default function Sidebar({
     let cancelled = false;
     getMemoryStats()
       .then((stats) => {
-        if (!cancelled) setMemoryTotal(stats.facts + stats.episodes + stats.preferences);
+        if (!cancelled) setMemoryTotal(stats.preferences);
       })
       .catch(() => null);
     return () => {
@@ -184,8 +184,8 @@ export default function Sidebar({
             <button
               type="button"
               onClick={openMemory}
-              aria-label="跨会话记忆"
-              title={`跨会话记忆 ${memoryTotal}`}
+              aria-label="用户偏好"
+              title={`用户偏好 ${memoryTotal}`}
               className={`flex h-10 w-10 items-center justify-center rounded-[8px] transition-colors ${
                 memoryOpen
                   ? "border border-hairline bg-surface text-ink shadow-lift"
@@ -264,7 +264,7 @@ export default function Sidebar({
           </p>
           <div className="flex flex-col gap-0.5">
             <NavItem
-              label="记忆"
+              label="偏好"
               count={memoryTotal}
               active={memoryOpen}
               icon={<Brain size={16} strokeWidth={1.7} />}

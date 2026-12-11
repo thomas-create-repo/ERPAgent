@@ -39,17 +39,16 @@ ERP 后端 (:8081)
 | 2 | TodoListMiddleware | `write_todos`（deepagents 默认不装，前端 plan 依赖它） |
 | 2.5 | HarnessPhaseMiddleware | 阶段状态机（planning / executing / result） |
 | 3 | OrderIntakeMiddleware | 订单意图路由 + 缺字段确定性中断 |
-| 3.5 | MemoryRetrievalMiddleware | 检索门控 + facts / episodes 注入（≤ MEMORY_INJECTION_CHARS） |
+| 3.5 | PreferenceMiddleware | 注入用户偏好（按作用域，不做检索） |
 | 4 | ProgressiveSkillsMiddleware | 技能目录注入（**turn 级缓存**，不再每次模型调用重扫） |
 | 4.5 | SkillsSyncMiddleware | 技能文件夹级增量同步 |
 | 5 | UserSkillsRestoreMiddleware | 用户自定义技能恢复 |
 | 6 | ToolsSummarizationMiddleware | 工具调用摘要 |
-| 6.5 | MemoryJournalMiddleware | 轮末写 turn，worker 每 N 轮整合 facts + episode |
 | 7 | SandboxCircuitBreakerMiddleware | 沙箱熔断 |
 | 8 | ModelCallLimitMiddleware | 模型调用次数限制 |
 | 9 | ToolCallLimitMiddleware | 工具调用次数限制 |
 
-跨会话记忆已收敛为极简版：facts + episodes，没有偏好抽取、profile、pinned 或人工确认队列。
+跨会话只保留用户偏好；会话内的对话上下文由 checkpointer 负责，不另设记忆层。
 
 ## 4. 工具与 DataAgent
 
@@ -84,32 +83,25 @@ ERP 后端 (:8081)
   - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；
     本地 PyTorch 模型（如 `backend/embedding/bge-large`）用 `sentence_transformers`
 - **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务
-- **记忆工具**：`read_memory` / `remember` / `manage_memory`；没有前端确认队列
+- **偏好工具**：`set_preference` / `manage_preference`；没有确认队列，也不自动学习
 
 启动日志会打印主 Agent 与子 Agent 各自的实际工具数量。
 
-## 5. 跨会话记忆（显式写入）
+## 5. 跨会话状态（只有偏好）
 
 | 内容 | 介质 | 策略 |
 |---|---|---|
-| 偏好 preferences | `agent_memory.preferences` | `scope + key + value`，按任务类型直接注入，不过检索 |
-| 事实 facts | `agent_memory.facts` | 只由用户显式 `remember` 写入，FTS 检索 |
-| 近期经历 episodes | `agent_memory.episodes` | 保留表结构，自动写入默认关闭 |
+| 用户偏好 | `agent_memory.preferences` | `scope + key + value`，按任务类型注入主 Agent，不做检索 |
+| 会话上下文 | LangGraph checkpoint（`agent_state`） | 同一 `thread_id` 自动保留，无需额外记忆层 |
 
-设计原则：**默认什么都不记**。
+设计原则：**不自动学习，不做事实抽取**。
 
-- 写：只有用户明确说“记住……”（`remember`）或设定长期规则（`set_preference`）才写入。
-  系统不从对话里自动抽取，`MEMORY_AUTO_CONSOLIDATE=false`（默认）。
-- 读：偏好按 `scope` 直接注入主 Agent 提示；事实只在用户提到“上次/之前/还记得”时
-  由 `read_memory` 显式检索。`MEMORY_GATE_MODE=off`（默认）表示不做自动检索，
-  因此正常对话零额外 LLM 调用。
+- 写：只有用户明确设定长期规则时才写（`set_preference`），系统不从对话里自动抽取。
+- 读：偏好按 `scope` 直接注入主 Agent 提示；子 Agent 通过主 Agent 的委派内容拿到
+  具体参数（例如报告任务传 `output_format`）。
 - 不记 ERP 已有的数据（金额、库存、BOM、订单明细）；查询结果随时可重做。
 
-因此默认配置下，记忆系统在对话过程中不产生任何 LLM 调用：
-每轮既不写 journal，也不跑检索门控，也不做后台蒸馏。
-
-开启自动整合（`MEMORY_AUTO_CONSOLIDATE=true`）后才会恢复
-`turns → worker → facts/episode` 的后台蒸馏路径。
+因此整个过程不产生任何额外的 LLM 调用：没有检索门控、没有后台蒸馏、没有对话日志表。
 
 其余持久化：
 
@@ -172,12 +164,11 @@ ERP 后端 (:8081)
 | DELETE | `/api/uploads/{filename}?user_id=` | 删除上传文件 |
 | GET | `/api/mcp/servers` | MCP server 列表及启用状态 |
 | POST | `/api/mcp/servers/{name}/toggle` | 启用/禁用某个 MCP server（body：`{"enabled": bool}`，下一条对话生效） |
-| GET | `/api/memory?user_id=&kind=fact\|episode` | 列出事实或经历 |
-| GET | `/api/memory/search?q=&user_id=&kind=` | 检索事实或经历 |
-| POST | `/api/memory/facts` | 手动新增一条事实 |
-| PATCH | `/api/memory/facts/{id}` | 修改一条事实 |
-| DELETE | `/api/memory/facts/{id}` | 删除一条事实 |
-| DELETE | `/api/memory/episodes/{id}` | 删除一条经历 |
+| GET | `/api/memory/preferences?user_id=&scope=` | 列出用户偏好 |
+| POST | `/api/memory/preferences` | 新增/覆盖一条偏好 |
+| PATCH | `/api/memory/preferences/{id}` | 修改一条偏好 |
+| DELETE | `/api/memory/preferences/{id}` | 删除一条偏好 |
+| GET | `/api/memory/stats?user_id=` | 偏好条数 |
 | GET | `/health` | 健康检查 |
 
 `resume` 的 `edit` 决策由后端补成框架要求的 `edited_action`，并把散参数包回 `order_data`。
@@ -191,4 +182,4 @@ ERP 后端 (:8081)
 
 ## 9. 评测与验收
 
-见 `evals/`（业务验收）与 `docs/` 下的验收记录。所有数字都是本地有限样本，不代表线上 SLA。
+见 `evals/`（历史对话与 SQL 执行）；默认不调用真实模型。所有数字都是本地有限样本，不代表线上 SLA。

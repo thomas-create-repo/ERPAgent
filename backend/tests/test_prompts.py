@@ -17,17 +17,24 @@ def test_prompt_tree_loads():
     assert get_prompt("agent/main").startswith("你是采购助手")
     assert get_prompt("agent/tooling")
     assert get_prompt("agent/memory_usage")
-    assert get_prompt("memory/gate")
-    assert "facts" in get_prompt("memory/consolidation")
 
 
-def test_system_prompt_keeps_memory_slot_but_not_user_identity():
+def test_system_prompt_keeps_preference_slot_but_not_user_identity():
     main = get_prompt("agent/main")
     # 用户身份由 RuntimeBindingMiddleware 在代码层绑定，不再进 prompt。
     assert "{user_id}" not in main
     assert "{username}" not in main
-    assert "<!-- LIVE_MEMORY -->" in main
     assert "<!-- LIVE_PREFERENCES -->" in main
+    # 跨会话只保留偏好；事实/经历槽已移除。
+    assert "<!-- LIVE_MEMORY -->" not in main
+
+
+def test_memory_prompts_are_preference_only():
+    assert not (DEFAULT_PROMPTS_DIR / "memory").exists()
+    usage = get_prompt("agent/memory_usage")
+    assert "set_preference" in usage
+    assert "read_memory" not in usage
+    assert "remember" not in usage
 
 
 def test_subagent_prompts_live_in_tree():

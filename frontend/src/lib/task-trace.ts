@@ -86,9 +86,8 @@ const TOOL_LABELS: Record<string, string> = {
   generate_table_report: "生成表格",
   download_sandbox_file: "下载文件",
   web_fetch: "抓取网页",
-  read_memory: "检索记忆",
-  remember: "写入记忆",
-  manage_memory: "管理记忆",
+  set_preference: "保存偏好",
+  manage_preference: "管理偏好",
 };
 
 export function toolLabel(name: string): string {

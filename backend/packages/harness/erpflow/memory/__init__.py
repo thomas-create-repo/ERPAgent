@@ -1,27 +1,23 @@
-"""Minimal cross-session memory: facts + episodes, no profile, no review queue."""
+"""用户偏好存储：跨会话只保留作用域配置。
+
+单次会话的对话上下文由 LangGraph checkpointer（``agent_state`` schema）负责，
+本包不保存事实、经历或对话日志。
+"""
 
 from .config import DEFAULT_MEMORY_CONFIG, MemoryConfig
-from .injection import MEMORY_SLOT, build_block
 from .preferences import PREFERENCES_SLOT, build_preferences_block, resolve_preference
 from .repository import MemoryRepository, get_memory_repository, reset_memory_repository
-from .tools import manage_memory, manage_preference, read_memory, remember, set_preference
-from .worker import MemoryWorker
+from .tools import manage_preference, set_preference
 
 __all__ = [
     "DEFAULT_MEMORY_CONFIG",
     "MemoryConfig",
-    "MEMORY_SLOT",
     "PREFERENCES_SLOT",
     "MemoryRepository",
-    "MemoryWorker",
-    "build_block",
     "build_preferences_block",
     "get_memory_repository",
     "reset_memory_repository",
     "resolve_preference",
-    "manage_memory",
     "manage_preference",
-    "read_memory",
-    "remember",
     "set_preference",
 ]

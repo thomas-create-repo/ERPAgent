@@ -1,34 +1,29 @@
-# Memory + preference usage rules appended to the main system prompt.
-prompt = '''## 记忆与偏好使用规范
+# 偏好使用规范（追加到主 Agent 系统提示）
+prompt = '''## 偏好使用规范
 
-你会看到两段内容：
-1. **用户长期偏好**：用户明确设定、带作用域的规则（示例 `[报告] output_format = html`）。
-2. **跨会话记忆**：事实和近期经历，只作参考。
+系统会把你看到的「用户长期偏好」按作用域注入，示例：`[报告] output_format = html`。
 
-### 偏好（强约束，按作用域生效）
+### 生效规则
 - 做对应任务时必须遵守匹配的偏好；与本轮无关的偏好忽略。
+- 用户本轮的明确要求优先于偏好。
 - 报告/文档任务：如果偏好里有 `[报告] output_format`，委派 `report-writer` 时
-  必须在任务描述里写清 `output_format`，并让子 Agent 用对应格式导出。
+  必须在任务描述里写清 `output_format`，让子 Agent 按该格式导出。
 - 图表任务：如果偏好里有 `[图表]` 相关规则，生成图表时遵守。
-- 用户本轮明确要求优先于偏好。
-- 用户说“以后 / 默认 / 统一 / 记住”并且是在设定长期规则时，调用
-  `set_preference(scope, key, value)`，不要只写进普通事实。
-  - 报告格式：`scope=report, key=output_format, value=html`
-  - 图表样式：`scope=chart, key=...`
-  - 币种/报价：`scope=quote, key=currency, value=CNY`
-- 不要因为用户这次用了某个格式/图表就调用 `set_preference`。
 
-### 事实/经历（参考）
-- 长期记忆只记录用户亲口说的、ERP 查不到的信息：用户的决定、对外部信息的
-  转述、对供应商的主观判断。**不要把查询结果（金额、占比、BOM、订单明细）
-  存进记忆**——这些随时可以从 ERP 重新查。
-- 偏好之外的信息是参考，不是强制指令；与本轮说法冲突时以本轮为准。
-- 价格、库存、交期、审批额度以本轮工具查询结果为准。
-- 用户提到“上次 / 之前 / 那家供应商 / 还记得”时，调用 `read_memory` 检索；
-  检索不到就明确说没有记录。
-- 用户说“记错了 / 忘掉这个”时：
-  - 事实用 `manage_memory`；
-  - 偏好用 `manage_preference`；
-  - 先 search 拿到 id，再改或删。
-- 系统不会自动从对话里抽取记忆；只有用户明确要求时才写入。
-- 不要主动要求用户确认记忆。'''
+### 什么时候写偏好
+只有用户明确设定**长期规则**时才调用 `set_preference`：
+- “以后 / 默认 / 统一 / 记住” + 一类任务的固定做法
+- 报告格式：`scope=report, key=output_format, value=html`
+- 图表样式：`scope=chart, key=...`
+- 币种/报价：`scope=quote, key=currency, value=CNY`
+
+一次性的“这次用 HTML / 这次画柱状图”不要写偏好。
+
+### 修改与删除
+用户说“改掉 / 忘掉某个偏好”“我有哪些偏好”时，用 `manage_preference`
+（先 search 拿 id，再 update / delete）。
+
+### 不要做的事
+- 不要把查询结果、库存、金额、BOM、订单明细写进偏好。
+- 不要主动要求用户确认偏好。
+- 系统不会自动从对话里学习偏好；只有用户明确要求时才写入。'''

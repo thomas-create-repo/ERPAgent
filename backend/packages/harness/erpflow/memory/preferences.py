@@ -1,4 +1,4 @@
-"""Scoped long-term preferences (policies), separate from facts.
+"""按作用域生效的用户偏好（配置）。
 
 A preference is not retrieved by similarity. It is applied when its scope
 matches the current task, e.g. ``[report] output_format = html``.

@@ -187,88 +187,12 @@ export async function toggleMcpServer(
 
 
 // ===== 跨会话记忆 API =====
-export interface MemoryFact {
-  id: number;
-  kind: "fact";
-  subject: string;
-  content: string;
-  source: string;
-  created_at: string;
-}
-
-export interface MemoryEpisode {
-  id: number;
-  kind: "episode";
-  content: string;
-  happened_at: string;
-  created_at: string;
-}
-
-export type MemoryEntry = MemoryFact | MemoryEpisode;
-
-export async function getMemory(
-  kind: "fact" | "episode" = "fact",
-  limit = 100
-): Promise<MemoryEntry[]> {
-  const res = await fetch(
-    `${BASE_URL}/memory?user_id=${USER_ID}&kind=${kind}&limit=${limit}`
-  );
-  if (!res.ok) throw new Error(`Memory failed: ${res.status}`);
-  return res.json();
-}
-
-export async function searchMemory(
-  q: string,
-  kind: "fact" | "episode" = "fact"
-): Promise<MemoryEntry[]> {
-  const params = new URLSearchParams({
-    user_id: USER_ID,
-    kind,
-    q,
-  });
-  const res = await fetch(`${BASE_URL}/memory/search?${params}`);
-  if (!res.ok) throw new Error(`Memory search failed: ${res.status}`);
-  return res.json();
-}
-
 export async function getMemoryStats(): Promise<{
-  facts: number;
-  episodes: number;
   preferences: number;
-  pending: number;
 }> {
   const res = await fetch(`${BASE_URL}/memory/stats?user_id=${USER_ID}`);
   if (!res.ok) throw new Error(`Memory stats failed: ${res.status}`);
   return res.json();
-}
-
-export async function updateMemoryFact(
-  id: number,
-  body: { subject?: string; content?: string }
-): Promise<MemoryFact> {
-  const res = await fetch(`${BASE_URL}/memory/facts/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: USER_ID, ...body }),
-  });
-  if (!res.ok) throw new Error(`Memory update failed: ${res.status}`);
-  return res.json();
-}
-
-export async function deleteMemoryFact(id: number): Promise<void> {
-  const res = await fetch(
-    `${BASE_URL}/memory/facts/${id}?user_id=${USER_ID}`,
-    { method: "DELETE" }
-  );
-  if (!res.ok) throw new Error(`Memory delete failed: ${res.status}`);
-}
-
-export async function deleteMemoryEpisode(id: number): Promise<void> {
-  const res = await fetch(
-    `${BASE_URL}/memory/episodes/${id}?user_id=${USER_ID}`,
-    { method: "DELETE" }
-  );
-  if (!res.ok) throw new Error(`Memory delete failed: ${res.status}`);
 }
 
 export interface MemoryPreference {

@@ -21,7 +21,7 @@
 - **零部件 / 供应商查询**：价格、型号、关联供应商、信用评级
 - **订单全流程**：创建、修改、状态推进（只能逐级前进），写入前必须人工确认
 - **图表与文档**：26 种图表、Markdown / HTML / CSV / JSON 导出并可下载
-- **记忆**：只记用户明确要求记住的事实与长期偏好；可按作用域注入，可改可删，默认不自动抽取
+- **偏好**：跨会话只保存用户明确设定的长期规则（如报告用 HTML），按作用域注入；会话内上下文由对话本身保留
 - **技能**：按需加载，不提前塞满上下文
 - **沙箱**：生成的代码在隔离容器里执行
 
@@ -265,7 +265,7 @@ ERP_BASE_URL=http://your-erp-host:8081
 
 - [架构与实现](docs/ARCHITECTURE.md)：中间件、工具、API 端点
 - [Skills 渐进披露](docs/PROGRESSIVE_SKILLS.md)
-- [业务验收记录](evals/business/README.md) 与 [Agent 能力实测](docs/AGENT_LIVE_TESTS_20261023.md)
+- [当前 Agent 测评](evals/README.md)：历史对话与 SQL 执行
 
 ## 已知问题
 

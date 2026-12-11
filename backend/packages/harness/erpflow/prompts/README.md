@@ -8,10 +8,7 @@ prompts/
 ├── agent/
 │   ├── main.toml              # main system prompt
 │   ├── tooling.toml           # tool + delegation guide (replaces AGENTS.md)
-│   └── memory_usage.toml      # memory usage rules appended to main
-├── memory/
-│   ├── gate.toml              # retrieval gate
-│   └── consolidation.toml     # turns -> facts + episode
+│   └── memory_usage.toml      # preference usage rules appended to main
 ├── middleware/
 │   └── order_intake.toml      # order-intent classifier
 └── subagents/
@@ -31,7 +28,7 @@ prompts/
 ```
 get_prompt("agent/main")         # 角色 / 流程 / 能力 / 规范 / Markdown 格式
 + get_prompt("agent/tooling")    # 工具清单 + 委派要点 + 错误处理
-+ get_prompt("agent/memory_usage")  # 记忆使用规范（记忆开启时）
++ get_prompt("agent/memory_usage")  # 偏好使用规范（偏好开启时）
 + delegation protocol（由 subagents/*.yaml 生成）
 + LIVE_SKILL_CATALOG 占位符
 ```
@@ -42,7 +39,7 @@ get_prompt("agent/main")         # 角色 / 流程 / 能力 / 规范 / Markdown 
 from erpflow.prompts import get_patterns, get_prompt, load_config
 
 TOOLING = get_prompt("agent/tooling")
-GATE = get_prompt("memory/gate")
+USAGE = get_prompt("agent/memory_usage")
 CONFIG = load_config("middleware/order_intake")
 ```
 
