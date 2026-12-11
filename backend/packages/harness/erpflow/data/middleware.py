@@ -18,6 +18,8 @@ from langchain.agents.middleware import (
 )
 from langchain_core.messages import BaseMessage, SystemMessage
 
+from .query import build_query_context
+from .rerank import rerank
 from .semantic import SemanticCatalog
 
 _MARKER = "<!-- SQL_CONTEXT -->"
@@ -87,19 +89,83 @@ class SqlContextMiddleware(AgentMiddleware):
             text = str(text)
         return (len(humans), hash(text))
 
-    def _render_context(self, query: str) -> str:
-        cards = None
-        examples = None
+    def _retrieve_cards(self, context) -> list[dict[str, Any]]:
+        queries = [context.canonical_query, *context.expanded_queries]
+        merged: dict[str, dict[str, Any]] = {}
+
+        def add(card: dict[str, Any]) -> None:
+            key = str(card.get("text") or "")
+            if not key:
+                return
+            existing = merged.get(key)
+            if existing is None:
+                merged[key] = dict(card)
+                return
+            # Same text from Qdrant + keyword: keep the richer score, and
+            # let the keyword card fill fields the vector payload lacks.
+            existing_score = float(existing.get("_vector_score") or 0.0)
+            new_score = float(card.get("_vector_score") or 0.0)
+            if new_score > existing_score:
+                merged[key] = {**existing, **card}
+
         if self._retriever is not None:
             try:
-                cards = self._retriever.search_schema(query, top_k=8) or None
-                examples = self._retriever.search_examples(query, top_k=2) or None
+                for q in queries:
+                    for card in self._retriever.search_cards(q, top_k=20):
+                        add(card)
             except Exception:
                 # Qdrant 是可选增强；失败时回退到本地语义层。
-                cards = None
-                examples = None
-        return self._catalog.render(
-            query, max_chars=self._max_chars, cards=cards, examples=examples
+                pass
+
+        for q in queries:
+            for card in self._catalog.search(q, top_k=20):
+                add(card)
+
+        for card in context.glossary:
+            add(card)
+        return list(merged.values())
+
+    def _retrieve_examples(self, context) -> list[dict[str, Any]]:
+        merged: dict[str, dict[str, Any]] = {}
+        queries = [context.canonical_query, *context.expanded_queries]
+        if self._retriever is not None:
+            try:
+                for q in queries:
+                    for item in self._retriever.search_examples(q, top_k=3):
+                        merged[str(item.get("question") or item.get("text") or "")] = item
+            except Exception:
+                pass
+        for q in queries:
+            for item in self._catalog.search_examples(q, top_k=3):
+                merged[str(item.get("question") or "")] = item
+        return [item for key, item in merged.items() if key][:2]
+
+    def _render_context(self, query: str) -> str:
+        # Unit tests and lightweight callers may pass a render-only catalog.
+        # Keep that old contract instead of forcing the full semantic layer.
+        if not hasattr(self._catalog, "search"):
+            return self._catalog.render(query, max_chars=self._max_chars)
+        context = build_query_context(query, self._catalog, self._retriever)
+        cards = self._retrieve_cards(context)
+        examples = self._retrieve_examples(context)
+        ranked = rerank(
+            self._catalog,
+            context.canonical_query,
+            cards,
+            target_tables=5,
+        )
+        if context.glossary:
+            ranked["glossary"] = context.glossary
+        return self._catalog.render_selected(
+            context.canonical_query,
+            tables=ranked["tables"],
+            columns=ranked["columns"],
+            metrics=ranked["metrics"],
+            joins=ranked["joins"],
+            glossary=ranked["glossary"],
+            examples=examples,
+            query_notes=context.notes(),
+            max_chars=self._max_chars,
         )
 
     def _inject(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
@@ -148,4 +214,9 @@ class SqlContextMiddleware(AgentMiddleware):
         return await handler(refreshed)
 
 
-__all__ = ["SqlContextMiddleware"]
+# The middleware now owns query understanding + retrieval + rerank, not just
+# schema rendering. Keep the old class name for compatibility; the alias
+# reflects its actual responsibility.
+DataContextMiddleware = SqlContextMiddleware
+
+__all__ = ["DataContextMiddleware", "SqlContextMiddleware"]

@@ -228,6 +228,30 @@ def test_sql_context_cache_is_keyed_by_question_not_globally():
     assert "问题B" in b.system_message.text
 
 
+def test_data_context_injects_time_glossary_and_reranked_schema():
+    from erpflow.data.query import CONVERSATION_HEADER
+    from erpflow.data.semantic import SemanticCatalog
+
+    catalog = SemanticCatalog.load()
+    task = (
+        "那核心供应商上个月呢？\n\n"
+        f"{CONVERSATION_HEADER}\n"
+        "用户: 今年每月采购金额趋势\n"
+        "用户: 那核心供应商上个月呢？"
+    )
+    middleware = SqlContextMiddleware(catalog)
+    updated = middleware._inject(
+        _FakeRequest([HumanMessage(content=task)])
+    )
+    text = updated.system_message.text
+
+    assert "## 查询理解" in text
+    assert "2026-" in text  # 注入明确时间范围，而不是让模型猜 current_date
+    assert "核心供应商" in text
+    assert "### 选中表" in text
+    assert "### 表清单" not in text  # 不再 dump 全部 19 张表
+
+
 # ---------------------------------------------------------------- 自导出
 
 def test_chart_and_document_tools_do_not_require_a_second_download_hop():

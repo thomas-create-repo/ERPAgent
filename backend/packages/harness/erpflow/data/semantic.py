@@ -71,6 +71,10 @@ class SemanticCatalog:
         return self.data.get("enums") or {}
 
     @property
+    def glossary(self) -> dict[str, dict[str, Any]]:
+        return self.data.get("glossary") or {}
+
+    @property
     def examples(self) -> list[dict[str, Any]]:
         return self.data.get("examples") or []
 
@@ -89,14 +93,19 @@ class SemanticCatalog:
         cards: list[dict[str, Any]] = []
 
         for table_name, table in self.tables.items():
+            table_aliases = "、".join(table.get("aliases") or [])
             cards.append(
                 {
                     "kind": "table",
                     "table": table_name,
-                    "text": f"表 {table_name}: {table.get('description', '')}",
+                    "text": (
+                        f"表 {table_name}: {table.get('description', '')}"
+                        + (f"；别名: {table_aliases}" if table_aliases else "")
+                    ),
                 }
             )
             for column_name, column in (table.get("columns") or {}).items():
+                aliases = "、".join(column.get("aliases") or [])
                 cards.append(
                     {
                         "kind": "column",
@@ -106,6 +115,7 @@ class SemanticCatalog:
                             f"{table_name}.{column_name}: "
                             f"{column.get('description', '')} "
                             f"({column.get('type', '')})"
+                            + (f"；别名: {aliases}" if aliases else "")
                         ),
                     }
                 )
@@ -142,6 +152,25 @@ class SemanticCatalog:
                     "kind": "enum",
                     "name": enum_name,
                     "text": f"枚举 {enum_name}: {rendered}",
+                }
+            )
+
+        for glossary_name, item in self.glossary.items():
+            term = str(item.get("term") or glossary_name)
+            synonyms = "、".join(item.get("synonyms") or [])
+            definition = str(item.get("definition") or "")
+            tables = list(item.get("tables") or [])
+            cards.append(
+                {
+                    "kind": "glossary",
+                    "name": glossary_name,
+                    "term": term,
+                    "tables": tables,
+                    "text": (
+                        f"业务术语 {term}"
+                        + (f"（同义词: {synonyms}）" if synonyms else "")
+                        + f": {definition}"
+                    ),
                 }
             )
 
@@ -284,5 +313,79 @@ class SemanticCatalog:
             text = text[:max_chars] + "\n...（语义层上下文已截断）"
         return text
 
+
+    def render_selected(
+        self,
+        query: str,
+        *,
+        tables: list[str],
+        columns: list[dict[str, Any]],
+        metrics: list[dict[str, Any]],
+        joins: list[dict[str, Any]],
+        glossary: list[dict[str, Any]],
+        examples: list[dict[str, Any]],
+        query_notes: list[str] | None = None,
+        max_chars: int = 9000,
+        max_detail_tables: int = 6,
+    ) -> str:
+        """Render only the reranked slice of the semantic layer.
+
+        Unlike :meth:`render`, this does not dump every table/enum into the
+        prompt. Callers pass the output of ``data.rerank.filter_cards`` plus
+        optional query-understanding notes.
+        """
+        if not tables:
+            return self.render(query, max_chars=max_chars)
+
+        lines = ["<!-- SQL_CONTEXT -->"]
+        if query_notes:
+            lines.append("## 查询理解")
+            lines.extend(query_notes)
+
+        lines.append("## 可用数据（精排）")
+        lines.append("### 选中表")
+        for name in tables[:max_detail_tables]:
+            lines.extend(self._render_table(name))
+
+        if joins:
+            lines.append("### 关系")
+            seen: set[tuple[str, str]] = set()
+            for join in joins:
+                left = str(join.get("left", ""))
+                right = str(join.get("right", ""))
+                key = (left, right)
+                if key in seen:
+                    continue
+                seen.add(key)
+                lines.append(
+                    f"- {left} = {right} ({join.get('description', '')})"
+                )
+
+        if metrics:
+            lines.append("### 指标口径")
+            for card in metrics[:8]:
+                lines.append(f"- {card.get('text', '')}")
+
+        if glossary:
+            lines.append("### 业务术语")
+            for card in glossary[:6]:
+                lines.append(f"- {card.get('text', '')}")
+
+        if self.enums:
+            lines.append("### 枚举")
+            for enum_name, values in self.enums.items():
+                rendered = ", ".join(f"{key}={value}" for key, value in values.items())
+                lines.append(f"- {enum_name}: {rendered}")
+
+        if examples:
+            lines.append("### 参考 SQL")
+            for example in examples[:2]:
+                lines.append(f"问题: {example.get('question', '')}")
+                lines.append(f"SQL: {example.get('sql', '')}")
+
+        text = "\n".join(lines)
+        if len(text) > max_chars:
+            text = text[:max_chars] + "\n...（语义层上下文已截断）"
+        return text
 
 __all__ = ["SemanticCatalog", "DEFAULT_SEMANTIC_PATH"]

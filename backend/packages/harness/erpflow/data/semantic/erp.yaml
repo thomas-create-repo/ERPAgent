@@ -9,7 +9,7 @@ tables:
     columns:
       id: {type: integer, description: 供应商主键}
       supplier_code: {type: text, description: 供应商编码，例如 SUP-001}
-      name: {type: text, description: 供应商名称}
+      name: {type: text, description: 供应商名称, aliases: [供应商, 厂商, 供货方]}
       contact_person: {type: text, description: 联系人}
       phone: {type: text, description: 联系电话}
       email: {type: text, description: 邮箱，可能为空}
@@ -28,7 +28,7 @@ tables:
     columns:
       id: {type: integer, description: 零部件主键}
       part_code: {type: text, description: 零部件编码，例如 P-0104}
-      name: {type: text, description: 零部件名称}
+      name: {type: text, description: 零部件名称, aliases: [零件, 物料, 配件]}
       model: {type: text, description: 型号}
       specification: {type: text, description: 规格，可能为空}
       unit: {type: text, description: 计量单位，例如 件/套/米}
@@ -54,7 +54,7 @@ tables:
       pr_id: {type: integer, description: 来源请购单ID}
       rfq_id: {type: integer, description: 来源RFQ ID}
       expected_date: {type: date, description: 预计到货日期}
-      order_time: {type: timestamp, description: 下单时间}
+      order_time: {type: timestamp, description: 下单时间, aliases: [采购时间, 下单日期]}
       remark: {type: text, description: 备注}
       tags: {type: array, description: 场景标签}
 
@@ -65,7 +65,7 @@ tables:
       po_id: {type: integer, description: 所属订单ID}
       part_id: {type: integer, description: 零部件ID}
       quantity: {type: integer, description: 采购数量}
-      unit_price: {type: numeric, description: 成交单价}
+      unit_price: {type: numeric, description: 成交单价, aliases: [采购单价, 价格]}
       received_qty: {type: integer, description: 已合格收货数量，不含不合格退回}
       remark: {type: text, description: 明细备注}
       line_no: {type: integer, description: 行号}
@@ -76,7 +76,7 @@ tables:
       id: {type: integer, description: 库存主键}
       part_id: {type: integer, description: 零部件ID}
       warehouse_id: {type: integer, description: 仓库ID}
-      on_hand: {type: integer, description: 在库数量}
+      on_hand: {type: integer, description: 在库数量, aliases: [库存数量, 现存量]}
       reserved: {type: integer, description: 已预留数量}
       in_transit: {type: integer, description: 在途数量}
       safety_stock: {type: integer, description: 安全库存}
@@ -354,6 +354,28 @@ metrics:
     description: 平均标准采购成本
     sql: avg(parts.purchase_price)
     tables: [parts]
+
+glossary:
+  core_supplier:
+    term: 核心供应商
+    synonyms: [重点供应商, 战略供应商]
+    definition: 近 12 个月采购金额排名前 20% 且准时交付率不低于 95% 的供应商
+    tables: [suppliers, purchase_orders, supplier_performance]
+  slow_moving_stock:
+    term: 呆滞库存
+    synonyms: [滞销库存, 积压库存]
+    definition: 超过 90 天没有出库记录的库存
+    tables: [inventory, stock_movements, parts]
+  on_time_delivery:
+    term: 准时交付率
+    synonyms: [按时交付率, OTD]
+    definition: 按约定交期完成的订单数占订单总数的比例
+    tables: [supplier_performance]
+  purchase_amount:
+    term: 采购金额
+    synonyms: [采购额, 采购总额]
+    definition: 采购订单明细的数量乘以成交单价之和
+    tables: [purchase_orders, purchase_order_lines]
 
 enums:
   purchase_order_status:

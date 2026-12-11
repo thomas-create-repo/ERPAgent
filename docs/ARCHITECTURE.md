@@ -63,7 +63,7 @@ ERP 后端 (:8081)
   并返回 http 地址，不再要求模型再调一次 `download_sandbox_file`
 - **DataAgent**：
   - `data/source.py`：`SqlSource` 协议 + SQLAlchemy 实现（当前 PostgreSQL，可换 MySQL）
-  - `data/semantic/erp.yaml`：表、字段、join、指标口径、状态枚举、few-shot 示例
+  - `data/semantic/erp.yaml`：表、字段别名、join、指标口径、状态枚举、业务术语、few-shot 示例
   - `tools/data_tools.py`：`list_tables / describe_table / run_readonly_sql / get_query_result / search_schema / search_sql_examples`
   - `run_readonly_sql`：sqlglot AST 校验 + 只读事务 + `statement_timeout` + 行数限制；
     执行时用 `no_parameters=True`（避免 `%` 被 DBAPI 当占位符），并拒绝
@@ -72,11 +72,15 @@ ERP 后端 (:8081)
     默认每线程保留 50 条、TTL 24h；`run_readonly_sql` 返回 `result_id`，
     `report-writer` 通过 `get_query_result` 读取，缺数据时用 `query_data`
     （agent-as-tool，内部走 `sql-analyst`），不持有裸 SQL/schema
-  - `DelegationContextMiddleware`：调 `task(report-writer/sql-analyst)` 时自动附上
-    最近查询的 `result_id`，不再依赖 `context_protocol.prior_findings`
+  - `DelegationContextMiddleware`（主 Agent）：调 `task(report-writer/sql-analyst)` 时自动附上
+    最近 3 轮对话和最近查询的 `result_id`；不加载 schema/Qdrant
+  - `DataContextMiddleware`（仅 `sql-analyst`）：指代消解、确定性时间转换、业务术语召回、
+    canonical query、检索扩展；Qdrant（按 `kind` 过滤）与关键词合并后走 `data/rerank.py` 精排
+  - `data/query.py`：`DataQueryContext`、`resolve_time_range`、glossary/expansion；不改主 Agent
   - `sql-analyst` / `report-writer` / `procurement-lifecycle` 子 Agent 带 `ToolCallLimit` + `ModelCallLimit`
     硬上限，`exit_behavior="end"`；主 Agent 的 limit 不会自动传进子 Agent
-  - Qdrant（可选）：只做 schema/示例检索，不参与 SQL 执行
+  - Qdrant（可选）：只做 table/column/metric/glossary/example 检索，不参与 SQL 执行；
+    预热完成前检索直接回退 `SemanticCatalog` 关键词，避免首请求等待模型加载
   - embedding：`QDRANT_EMBEDDING_BACKEND=auto|fastembed|sentence_transformers`；
     本地 PyTorch 模型（如 `backend/embedding/bge-large`）用 `sentence_transformers`
 - **外部 MCP（可选）**：`config/mcp.json` 配置的第三方服务

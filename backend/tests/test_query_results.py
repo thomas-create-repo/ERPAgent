@@ -114,6 +114,36 @@ def test_delegation_context_attaches_result_ids(monkeypatch):
     assert unchanged.tool_call["args"]["description"] == "创建订单"
 
 
+def test_delegation_context_attaches_recent_conversation(monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    import erpflow.middlewares.delegation_context as module
+
+    monkeypatch.setattr(module, "_block", lambda: "")
+    middleware = module.DelegationContextMiddleware()
+    request = ToolCallRequest(
+        tool_call={
+            "name": "task",
+            "args": {"description": "那上个月呢？", "subagent_type": "sql-analyst"},
+            "id": "call-conv",
+        },
+        tool=None,
+        state={
+            "messages": [
+                HumanMessage(content="今年每月采购金额趋势"),
+                AIMessage(content="已查询 1-10 月"),
+                HumanMessage(content="那上个月呢？"),
+            ]
+        },
+        runtime=None,
+    )
+    updated = middleware.wrap_tool_call(request, lambda req: req)
+    description = updated.tool_call["args"]["description"]
+    assert module.CONVERSATION_HEADER in description
+    assert "今年每月采购金额趋势" in description
+    assert "已查询 1-10 月" in description
+
+
 def test_report_writer_has_no_raw_sql_or_schema_tools():
     from erpflow.prompts import get_prompt
     from erpflow.subagents.loader import load_subagent_configs
@@ -175,6 +205,19 @@ def test_build_wires_query_data_agent_tool():
     source = inspect.getsource(build.create_main_agent)
     assert "build_query_data_tool(sql_spec)" in source
     assert 'report_spec.setdefault("tools", []).append(query_data_tool)' in source
+
+
+def test_data_context_is_wired_only_into_sql_analyst():
+    import inspect
+
+    import erpflow.agent.build as build
+
+    source = inspect.getsource(build.create_main_agent)
+    assert "DataContextMiddleware(data_catalog, data_retriever)" in source
+    # Main middleware list must not own schema/query retrieval.
+    main_middlewares = source.split("middlewares = [", 1)[1].split("]", 1)[0]
+    assert "DataContextMiddleware" not in main_middlewares
+    assert "SqlContextMiddleware" not in main_middlewares
 
 
 def test_query_data_agent_tool_returns_sql_analyst_answer():

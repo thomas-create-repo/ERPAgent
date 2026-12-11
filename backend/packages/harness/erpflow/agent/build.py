@@ -247,7 +247,7 @@ def create_main_agent(
     data_tools = []
     data_catalog = None
     data_retriever = None
-    SqlContextMiddleware = None
+    DataContextMiddleware = None
     if DATA_AGENT_ENABLED:
         try:
             from ..data import (
@@ -255,7 +255,7 @@ def create_main_agent(
                 get_data_source,
                 get_semantic_catalog,
             )
-            from ..data.middleware import SqlContextMiddleware as _SqlContextMiddleware
+            from ..data.middleware import DataContextMiddleware as _DataContextMiddleware
             from ..tools.data_tools import build_data_tools
 
             data_catalog = get_semantic_catalog()
@@ -263,7 +263,7 @@ def create_main_agent(
             data_tools = build_data_tools(
                 get_data_source(), data_catalog, retriever=data_retriever
             )
-            SqlContextMiddleware = _SqlContextMiddleware
+            DataContextMiddleware = _DataContextMiddleware
             agent_logger.info(
                 f"DataAgent tools loaded: {[t.name for t in data_tools]}"
             )
@@ -308,9 +308,11 @@ def create_main_agent(
         if spec["name"] == "sql-analyst":
             # 画图时结果表要转成 JSON 作为工具参数，1024 容易截断。
             spec["model"] = get_llm(thinking=False, max_tokens=2048)
-            if data_catalog is not None and SqlContextMiddleware is not None:
+            if data_catalog is not None and DataContextMiddleware is not None:
+                # Query rewrite + Qdrant/keyword recall + rerank live only in
+                # the data subagent; the main agent never loads this middleware.
                 spec.setdefault("middleware", []).append(
-                    SqlContextMiddleware(data_catalog, data_retriever)
+                    DataContextMiddleware(data_catalog, data_retriever)
                 )
             # 数据 Agent 不需要 shell/write；只保留 read_file 读取环境资料。
             spec.setdefault("middleware", []).append(

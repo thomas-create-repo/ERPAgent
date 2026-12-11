@@ -27,7 +27,12 @@ def _search_schema(retriever, catalog: SemanticCatalog, query: str, top_k: int):
     """优先 Qdrant；不可用/无结果时回退本地关键词匹配。"""
     if retriever is not None:
         try:
-            cards = retriever.search_schema(query, top_k)
+            search_cards = getattr(retriever, "search_cards", None)
+            cards = (
+                search_cards(query, top_k=top_k)
+                if callable(search_cards)
+                else retriever.search_schema(query, top_k)
+            )
             if cards:
                 return cards
         except Exception as exc:

@@ -16,6 +16,7 @@ from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
+from ..data.query import CONVERSATION_HEADER
 from ..data.results import QueryResultStore
 
 ToolResult = ToolMessage | Command[Any]
@@ -25,6 +26,8 @@ HEADER = "## 已有查询结果（系统自动附带）"
 _MAX_RESULTS = 5
 _SQL_PREVIEW = 240
 _MAX_TASK_RESULT_CHARS = 6_000
+_MAX_TURNS = 6
+_MAX_TURN_CHARS = 500
 
 
 def _block() -> str:
@@ -49,6 +52,40 @@ def _block() -> str:
     return "\n".join(lines)
 
 
+def _content(message: Any) -> str:
+    content = getattr(message, "content", "") or ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return " ".join(parts)
+    return str(content)
+
+
+def _conversation_block(state: Any) -> str:
+    messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+    selected: list[tuple[str, str]] = []
+    for message in messages or []:
+        role = str(getattr(message, "type", "") or "")
+        if role not in ("human", "ai", "assistant"):
+            continue
+        text = " ".join(_content(message).split())
+        if not text:
+            continue
+        label = "用户" if role == "human" else "助手"
+        selected.append((label, text[:_MAX_TURN_CHARS]))
+    if not selected:
+        return ""
+    return CONVERSATION_HEADER + "\n" + "\n".join(
+        f"{label}: {text}" for label, text in selected[-_MAX_TURNS:]
+    )
+
+
 def _with_context(request: ToolCallRequest) -> ToolCallRequest:
     call = request.tool_call or {}
     if call.get("name") != "task":
@@ -57,12 +94,18 @@ def _with_context(request: ToolCallRequest) -> ToolCallRequest:
     if args.get("subagent_type") not in DATA_SUBAGENTS:
         return request
     description = str(args.get("description") or "")
-    if HEADER in description:
+    if HEADER in description or CONVERSATION_HEADER in description:
         return request
-    block = _block()
-    if not block:
+    blocks = []
+    conversation = _conversation_block(request.state)
+    if conversation:
+        blocks.append(conversation)
+    result_block = _block()
+    if result_block:
+        blocks.append(result_block)
+    if not blocks:
         return request
-    args["description"] = description.rstrip() + "\n\n" + block
+    args["description"] = description.rstrip() + "\n\n" + "\n\n".join(blocks)
     return request.override(tool_call={**call, "args": args})
 
 

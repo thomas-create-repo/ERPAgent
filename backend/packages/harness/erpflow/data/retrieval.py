@@ -13,7 +13,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchAny,
+    PointStruct,
+    VectorParams,
+)
 
 from ..config.paths import BACKEND_ROOT
 
@@ -194,7 +201,12 @@ class QdrantRetriever:
     # search
     # ------------------------------------------------------------------
     def _search(
-        self, collection: str, query: str, top_k: int
+        self,
+        collection: str,
+        query: str,
+        top_k: int,
+        *,
+        kinds: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         if not (query or "").strip():
             return []
@@ -209,14 +221,25 @@ class QdrantRetriever:
         if not self._client.collection_exists(collection):
             return []
         vector = self._embed_query(query)
+        query_filter = None
+        if kinds:
+            query_filter = Filter(
+                must=[
+                    FieldCondition(
+                        key="kind",
+                        match=MatchAny(any=list(kinds)),
+                    )
+                ]
+            )
         response = self._client.query_points(
             collection_name=collection,
             query=vector,
+            query_filter=query_filter,
             limit=max(1, int(top_k)),
             with_payload=True,
         )
         return [
-            dict(point.payload)
+            {**dict(point.payload), "_vector_score": float(point.score or 0.0)}
             for point in response.points
             if getattr(point, "payload", None)
         ]
@@ -269,6 +292,18 @@ class QdrantRetriever:
 
     def search_schema(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
         return self._search(self._schema_collection, query, top_k)
+
+    def search_cards(
+        self,
+        query: str,
+        *,
+        kinds: tuple[str, ...] = ("table", "column", "metric", "join", "glossary", "enum"),
+        top_k: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Retrieve schema/glossary cards filtered by payload ``kind``."""
+        return self._search(
+            self._schema_collection, query, top_k, kinds=tuple(kinds) or None
+        )
 
     def search_examples(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
         return self._search(self._examples_collection, query, top_k)

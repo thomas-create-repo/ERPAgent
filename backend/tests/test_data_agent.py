@@ -129,6 +129,44 @@ def test_qdrant_retriever_ingest_and_search():
     retriever.close()
 
 
+def test_qdrant_retriever_filters_cards_by_kind():
+    from qdrant_client import QdrantClient
+
+    from erpflow.data.ingest import ingest_catalog
+    from erpflow.data.retrieval import QdrantRetriever
+
+    class _FakeEmbedder:
+        def embed(self, texts):
+            return [
+                [
+                    float(text.count("库存")),
+                    float(text.count("供应商")),
+                    float(text.count("采购")),
+                    1.0,
+                ]
+                for text in texts
+            ]
+
+    client = QdrantClient(":memory:")
+    retriever = QdrantRetriever("", client=client)
+    retriever._embedder = _FakeEmbedder()
+    ingest_catalog(retriever, SemanticCatalog.load(), recreate=True)
+
+    glossary = retriever.search_cards(
+        "核心供应商", kinds=("glossary",), top_k=4
+    )
+    assert glossary
+    assert all(card["kind"] == "glossary" for card in glossary)
+    assert any(card.get("name") == "core_supplier" for card in glossary)
+
+    columns = retriever.search_cards(
+        "供应商名称", kinds=("column",), top_k=8
+    )
+    assert columns
+    assert all(card["kind"] == "column" for card in columns)
+    retriever.close()
+
+
 def test_qdrant_retriever_skips_search_while_loading():
     from qdrant_client import QdrantClient
 
