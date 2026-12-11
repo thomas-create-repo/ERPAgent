@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Protocol
@@ -76,6 +77,9 @@ class QdrantRetriever:
         self._embedding_backend = (embedding_backend or "auto").strip().lower()
         self._embedder = None
         self._embed_lock = threading.RLock()
+        # idle: 尚未预热；loading: 正在加载/探针；ready: 可检索；failed: 预热失败。
+        self._warm_state = "idle"
+        self._warm_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # embedding / collections
@@ -194,6 +198,14 @@ class QdrantRetriever:
     ) -> list[dict[str, Any]]:
         if not (query or "").strip():
             return []
+        # 预热期间不要让首个用户请求卡在 1.3GB 模型加载上；返回空后
+        # SqlContextMiddleware / data_tools 会立即回退到本地关键词检索。
+        if self._warm_state in ("loading", "failed"):
+            return []
+        if self._warm_state == "idle" and self._embedder is None:
+            # 直接使用 retriever（脚本/测试）时仍保持同步可用；应用侧
+            # get_data_retriever() 会先 start_warmup()，不会走到这里。
+            self.warmup()
         if not self._client.collection_exists(collection):
             return []
         vector = self._embed_query(query)
@@ -209,14 +221,50 @@ class QdrantRetriever:
             if getattr(point, "payload", None)
         ]
 
+    def start_warmup(self) -> None:
+        """Mark loading synchronously, then load + probe in a background thread.
+
+        应用启动时调用；检索请求在 ``loading`` 期间直接回退关键词，不阻塞。
+        """
+        with self._warm_lock:
+            if self._warm_state in ("loading", "ready"):
+                return
+            self._warm_state = "loading"
+        threading.Thread(
+            target=self._run_warmup,
+            name="qdrant-embedding-warmup",
+            daemon=True,
+        ).start()
+
     def warmup(self) -> None:
-        """后台预加载 embedding 模型，避免第一条 SQL 查询等模型加载。"""
+        """Synchronous load + probe (scripts/tests and direct callers)."""
+        with self._warm_lock:
+            if self._warm_state == "ready":
+                return
+            self._warm_state = "loading"
+        self._run_warmup()
+
+    def _run_warmup(self) -> None:
         from ..log_utils import agent_logger
 
+        load_started = time.perf_counter()
         try:
             self._get_embedder()
-            agent_logger.info("Qdrant embedding model ready")
+            loaded_at = time.perf_counter()
+            # 只加载权重不够：第一次 encode 还会初始化 tokenizer/kernel。
+            # probe 一次，把首条真实 query 的这部分开销也提前付掉。
+            self._embed_documents(["warmup"])
+            probed_at = time.perf_counter()
+            with self._warm_lock:
+                self._warm_state = "ready"
+            agent_logger.info(
+                "Qdrant embedding ready: "
+                f"load={loaded_at - load_started:.2f}s "
+                f"probe={probed_at - loaded_at:.2f}s"
+            )
         except Exception as exc:
+            with self._warm_lock:
+                self._warm_state = "failed"
             agent_logger.warning(f"Embedding warmup failed: {exc}")
 
     def search_schema(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:

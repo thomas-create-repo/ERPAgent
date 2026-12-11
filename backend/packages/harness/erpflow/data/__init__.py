@@ -71,12 +71,9 @@ def get_data_retriever():
                     embedding_model=DATA_EMBEDDING_MODEL,
                     embedding_backend=DATA_EMBEDDING_BACKEND,
                 )
-                # 模型加载很慢，放到后台线程；不阻塞建图/首条 SQL 之外的其他工作。
-                threading.Thread(
-                    target=_retriever.warmup,
-                    name="qdrant-embedding-warmup",
-                    daemon=True,
-                ).start()
+                # 先同步标记 loading，再后台加载 + probe；预热完成前的检索
+                # 会快速回退到本地关键词，不会把首个用户请求卡在模型加载上。
+                _retriever.start_warmup()
             except Exception as exc:  # Qdrant 是可选增强，不能阻断启动
                 from ..log_utils import agent_logger
 

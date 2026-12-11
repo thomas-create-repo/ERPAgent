@@ -129,6 +129,48 @@ def test_qdrant_retriever_ingest_and_search():
     retriever.close()
 
 
+def test_qdrant_retriever_skips_search_while_loading():
+    from qdrant_client import QdrantClient
+
+    from erpflow.data.retrieval import QdrantRetriever
+
+    class _ExplodingEmbedder:
+        def embed(self, texts):
+            raise AssertionError("must not embed while warmup is still loading")
+
+    retriever = QdrantRetriever("", client=QdrantClient(":memory:"))
+    retriever._embedder = _ExplodingEmbedder()
+    retriever._warm_state = "loading"
+
+    assert retriever.search_schema("库存预警") == []
+    assert retriever.search_examples("采购金额趋势") == []
+    retriever.close()
+
+
+def test_qdrant_warmup_probes_after_loading():
+    from qdrant_client import QdrantClient
+
+    from erpflow.data.retrieval import QdrantRetriever
+
+    class _CountingEmbedder:
+        def __init__(self):
+            self.calls: list[list[str]] = []
+
+        def embed(self, texts):
+            self.calls.append(list(texts))
+            return [[1.0, 0.0] for _ in texts]
+
+    retriever = QdrantRetriever("", client=QdrantClient(":memory:"))
+    embedder = _CountingEmbedder()
+    retriever._embedder = embedder
+
+    retriever.warmup()
+
+    assert retriever._warm_state == "ready"
+    assert embedder.calls == [["warmup"]]
+    retriever.close()
+
+
 def test_sql_analyst_resolves_only_data_tools():
     from erpflow.data import get_data_source, get_semantic_catalog
     from erpflow.subagents.loader import load_subagent_configs, resolve_subagent_tools
