@@ -63,7 +63,7 @@ def _get_supplier(supplier_id: int) -> dict:
 PART_SELECT = """
 SELECT id, part_code AS "partCode", name, model, specification, unit,
        purchase_price AS "purchasePrice", suggested_retail_price AS "suggestedRetailPrice",
-       stock_warning_value AS "stockWarningValue", supplier_id AS "supplierId",
+       supplier_id AS "supplierId",
        category, description
 FROM parts
 """
@@ -387,15 +387,15 @@ def part_create(body: dict = Body(...)):
         pid = conn.execute(
             text(
                 "INSERT INTO parts (part_code,name,model,specification,unit,purchase_price,"
-                "suggested_retail_price,stock_warning_value,supplier_id,category,description)"
-                " VALUES (:c,:n,:m,:s,:u,:pp,:rp,:w,:sid,:cat,:d) RETURNING id"
+                "suggested_retail_price,supplier_id,category,description)"
+                " VALUES (:c,:n,:m,:s,:u,:pp,:rp,:sid,:cat,:d) RETURNING id"
             ),
             {
                 "c": body.get("partCode"), "n": body.get("name"),
                 "m": body.get("model"), "s": body.get("specification"),
                 "u": body.get("unit", "件"), "pp": body.get("purchasePrice", 0),
                 "rp": body.get("suggestedRetailPrice", 0),
-                "w": body.get("stockWarningValue", 0), "sid": body.get("supplierId"),
+                "sid": body.get("supplierId"),
                 "cat": body.get("category"), "d": body.get("description"),
             },
         ).scalar_one()
@@ -405,7 +405,7 @@ def part_create(body: dict = Body(...)):
                 " SELECT :pid, id, 0, :ss FROM warehouses ORDER BY id LIMIT 1"
                 " ON CONFLICT (part_id,warehouse_id) DO NOTHING"
             ),
-            {"pid": pid, "ss": body.get("stockWarningValue", 0)},
+            {"pid": pid, "ss": body.get("safetyStock", 0)},
         )
     return _get_part(pid)
 

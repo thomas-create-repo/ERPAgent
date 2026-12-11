@@ -25,7 +25,6 @@ CREATE TABLE IF NOT EXISTS parts (
     unit                   VARCHAR(16) DEFAULT '件',
     purchase_price         NUMERIC(12,2) DEFAULT 0,
     suggested_retail_price NUMERIC(12,2) DEFAULT 0,
-    stock_warning_value    INTEGER DEFAULT 0,
     supplier_id            INTEGER REFERENCES suppliers(id),
     category               VARCHAR(64),
     description            TEXT,

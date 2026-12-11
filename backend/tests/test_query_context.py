@@ -25,6 +25,7 @@ from erpflow.data.semantic import SemanticCatalog
         ("近7天采购金额", (date(2026, 12, 5), date(2026, 12, 11))),
         ("2026年3月采购金额", (date(2026, 3, 1), date(2026, 3, 31))),
         ("2026 Q1 采购金额", (date(2026, 1, 1), date(2026, 3, 31))),
+        ("上季度采购金额", (date(2026, 7, 1), date(2026, 9, 30))),
     ],
 )
 def test_resolve_time_range(text, expected):
@@ -80,4 +81,3 @@ def test_query_context_disambiguates_inventory_warning():
     text = "\n".join(context.notes())
     assert any(card["term"] == "预警值" for card in context.glossary)
     assert "inventory.safety_stock" in text
-    assert "parts.stock_warning_value" in text

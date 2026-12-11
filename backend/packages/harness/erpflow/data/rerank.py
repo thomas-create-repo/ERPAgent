@@ -61,29 +61,38 @@ def _dynamic_threshold(
     target_tables: int = _DEFAULT_TARGET_TABLES,
     base_threshold: int = _DEFAULT_BASE_THRESHOLD,
 ) -> list[str]:
-    """动态阈值过滤：如果命中表数 > target_tables，逐步抬高阈值直到候选表数 ≤ target_tables。
+    """Compatibility wrapper; see :func:`_dynamic_threshold_with_threshold`."""
+    return _dynamic_threshold_with_threshold(
+        table_names, table_scores, target_tables, base_threshold
+    )[0]
 
-    与 TableRelationNode.selectThreshold 逻辑一致：不会收到 0 张表。
-    """
+
+def _dynamic_threshold_with_threshold(
+    table_names: list[str],
+    table_scores: dict[str, float],
+    target_tables: int = _DEFAULT_TARGET_TABLES,
+    base_threshold: int = _DEFAULT_BASE_THRESHOLD,
+) -> tuple[list[str], float | None]:
+    """Return selected tables plus the threshold actually used (None = no cut)."""
     if not table_names:
-        return []
+        return [], None
+    if len(table_names) <= target_tables:
+        return list(table_names), None
 
     threshold = base_threshold
     while threshold <= 20:
         filtered = [name for name in table_names if table_scores.get(name, 0) >= threshold]
         if len(filtered) <= target_tables:
             if not filtered:
-                # 阈值太高收到 0 张，回退到得分最高的 target_tables 张
                 filtered = sorted(
                     table_names, key=lambda n: table_scores.get(n, 0), reverse=True
                 )[:target_tables]
-            return filtered
+            return filtered, threshold
         threshold += 1
 
-    # 阈值到顶仍未满足，取 top target_tables
     return sorted(
         table_names, key=lambda n: table_scores.get(n, 0), reverse=True
-    )[:target_tables]
+    )[:target_tables], threshold
 
 
 def _expand_joins(
@@ -111,6 +120,7 @@ def filter_cards(
     cards: list[dict[str, Any]],
     *,
     target_tables: int = _DEFAULT_TARGET_TABLES,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """对一次召回结果做精排，返回裁剪后的结构。
 
@@ -123,23 +133,43 @@ def filter_cards(
         - ``enums``: list[dict] 所有枚举（始终保留）
     """
     table_names = _table_names_from_cards(cards)
+    # An exact glossary hit carries the tables needed to answer the concept
+    # (e.g. 骑士150 -> vehicles/bom/parts). Keep those as mandatory seeds even
+    # when table-level similarity ranks another table higher.
+    required_tables: list[str] = []
+    for card in cards:
+        if card.get("kind") != "glossary":
+            continue
+        for name in card.get("tables") or []:
+            if name and name not in required_tables:
+                required_tables.append(name)
+    for name in required_tables:
+        if name not in table_names:
+            table_names.append(name)
     table_scores = _score_by_table(catalog, query, cards)
 
-    if len(table_names) <= target_tables:
-        selected = list(table_names)
-    else:
-        selected = _dynamic_threshold(table_names, table_scores, target_tables)
-
+    selected, threshold = _dynamic_threshold_with_threshold(
+        table_names, table_scores, target_tables
+    )
+    if required_tables:
+        selected = list(dict.fromkeys([*required_tables, *selected]))
+    selected_before_join = list(selected)
     selected = _expand_joins(selected, catalog.joins)
+    added_by_join = [name for name in selected if name not in selected_before_join]
 
-    # 展开后如果仍然超出 target_tables，再做一轮得分排序裁剪
+    # 展开后如果仍然超出 target_tables，再做一轮得分排序裁剪，但保留
+    # glossary 明确要求的表。
     if len(selected) > target_tables:
         re_scored = {
             name: table_scores.get(name, 0) for name in selected
         }
-        selected = sorted(
-            selected, key=lambda n: re_scored.get(n, 0), reverse=True
-        )[:target_tables]
+        required = [name for name in required_tables if name in selected]
+        rest = sorted(
+            (name for name in selected if name not in required),
+            key=lambda n: re_scored.get(n, 0),
+            reverse=True,
+        )
+        selected = (required + rest)[:target_tables]
 
     # 过滤 column 卡片
     column_cards = [
@@ -165,6 +195,26 @@ def filter_cards(
         card for card in cards if card.get("kind") == "glossary"
     ]
 
+    if diagnostics is not None:
+        diagnostics.update(
+            {
+                "table_names_before": table_names,
+                "table_scores": table_scores,
+                "threshold": threshold,
+                "required_tables": required_tables,
+                "selected_before_join": selected_before_join,
+                "tables_added_by_join": added_by_join,
+                "selected_tables": selected,
+                "selected_columns": [
+                    f"{card.get('table')}.{card.get('column')}"
+                    for card in column_cards
+                    if card.get("table") and card.get("column")
+                ],
+                "metrics": [card.get("text", "") for card in metric_cards],
+                "glossary": [card.get("term", "") for card in glossary_cards],
+            }
+        )
+
     return {
         "tables": selected,
         "columns": column_cards,
@@ -182,6 +232,7 @@ def rerank(
     *,
     target_tables: int = _DEFAULT_TARGET_TABLES,
     top_k: int = 8,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """完整的召回→精排流水线。
 
@@ -190,7 +241,13 @@ def rerank(
     """
     if cards is None:
         cards = catalog.search(query, top_k=top_k)
-    return filter_cards(catalog, query, cards, target_tables=target_tables)
+    return filter_cards(
+        catalog,
+        query,
+        cards,
+        target_tables=target_tables,
+        diagnostics=diagnostics,
+    )
 
 
 __all__ = [
@@ -199,5 +256,6 @@ __all__ = [
     "_table_names_from_cards",
     "_score_by_table",
     "_dynamic_threshold",
+    "_dynamic_threshold_with_threshold",
     "_expand_joins",
 ]

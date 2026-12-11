@@ -18,7 +18,7 @@ from langchain.agents.middleware import (
 )
 from langchain_core.messages import BaseMessage, SystemMessage
 
-from .query import build_query_context
+from .query import build_query_context, parse_recent_turns, strip_context_blocks
 from .rerank import rerank
 from .semantic import SemanticCatalog
 
@@ -89,41 +89,57 @@ class SqlContextMiddleware(AgentMiddleware):
             text = str(text)
         return (len(humans), hash(text))
 
-    def _retrieve_cards(self, context) -> list[dict[str, Any]]:
+    def _retrieve_cards_with_trace(
+        self, context
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         queries = [context.canonical_query, *context.expanded_queries]
         merged: dict[str, dict[str, Any]] = {}
+        recall: dict[str, Any] = {
+            "queries": queries,
+            "qdrant": [],
+            "keyword": [],
+            "merged_count": 0,
+        }
 
-        def add(card: dict[str, Any]) -> None:
+        def add(card: dict[str, Any], source: str, query: str) -> None:
             key = str(card.get("text") or "")
             if not key:
                 return
+            item = dict(card)
+            item["_source"] = source
+            item["_query"] = query
             existing = merged.get(key)
             if existing is None:
-                merged[key] = dict(card)
+                merged[key] = item
                 return
-            # Same text from Qdrant + keyword: keep the richer score, and
-            # let the keyword card fill fields the vector payload lacks.
             existing_score = float(existing.get("_vector_score") or 0.0)
-            new_score = float(card.get("_vector_score") or 0.0)
+            new_score = float(item.get("_vector_score") or 0.0)
             if new_score > existing_score:
-                merged[key] = {**existing, **card}
+                merged[key] = {**existing, **item}
 
         if self._retriever is not None:
             try:
                 for q in queries:
                     for card in self._retriever.search_cards(q, top_k=20):
-                        add(card)
+                        recall["qdrant"].append(card)
+                        add(card, "qdrant", q)
             except Exception:
                 # Qdrant 是可选增强；失败时回退到本地语义层。
                 pass
 
         for q in queries:
             for card in self._catalog.search(q, top_k=20):
-                add(card)
+                recall["keyword"].append(card)
+                add(card, "keyword", q)
 
         for card in context.glossary:
-            add(card)
-        return list(merged.values())
+            add(card, "glossary", context.canonical_query)
+
+        recall["merged_count"] = len(merged)
+        return list(merged.values()), recall
+
+    def _retrieve_cards(self, context) -> list[dict[str, Any]]:
+        return self._retrieve_cards_with_trace(context)[0]
 
     def _retrieve_examples(self, context) -> list[dict[str, Any]]:
         merged: dict[str, dict[str, Any]] = {}
@@ -140,23 +156,61 @@ class SqlContextMiddleware(AgentMiddleware):
                 merged[str(item.get("question") or "")] = item
         return [item for key, item in merged.items() if key][:2]
 
-    def _render_context(self, query: str) -> str:
-        # Unit tests and lightweight callers may pass a render-only catalog.
-        # Keep that old contract instead of forcing the full semantic layer.
+    def build_trace(
+        self,
+        task_text: str,
+        *,
+        system_prompt: str | None = None,
+    ) -> dict[str, Any]:
+        """Build the full retrieval trace used by tests/CLI.
+
+        This intentionally does not call an LLM.  ``sql`` is null for retrieval
+        traces; end-to-end tests can attach the generated SQL later.
+        """
         if not hasattr(self._catalog, "search"):
-            return self._catalog.render(query, max_chars=self._max_chars)
-        context = build_query_context(query, self._catalog, self._retriever)
-        cards = self._retrieve_cards(context)
+            block = self._catalog.render(task_text, max_chars=self._max_chars)
+            return {
+                "backend": {
+                    "vector": "none",
+                    "vector_enabled": False,
+                },
+                "input": {
+                    "raw_query": task_text,
+                    "recent_turns": [],
+                },
+                "rewrite": {
+                    "standalone_query": task_text,
+                    "canonical_query": task_text,
+                    "time_range": None,
+                    "glossary": [],
+                    "expanded_queries": [],
+                },
+                "recall": {},
+                "rerank": {},
+                "schema": {},
+                "prompt": {
+                    "context": block,
+                    "context_chars": len(block),
+                    "task_description": task_text,
+                    "system_prompt": system_prompt,
+                },
+                "sql": None,
+            }
+
+        context = build_query_context(task_text, self._catalog, self._retriever)
+        cards, recall = self._retrieve_cards_with_trace(context)
         examples = self._retrieve_examples(context)
+        diagnostics: dict[str, Any] = {}
         ranked = rerank(
             self._catalog,
             context.canonical_query,
             cards,
             target_tables=5,
+            diagnostics=diagnostics,
         )
         if context.glossary:
             ranked["glossary"] = context.glossary
-        return self._catalog.render_selected(
+        block = self._catalog.render_selected(
             context.canonical_query,
             tables=ranked["tables"],
             columns=ranked["columns"],
@@ -167,6 +221,73 @@ class SqlContextMiddleware(AgentMiddleware):
             query_notes=context.notes(),
             max_chars=self._max_chars,
         )
+        time_range = None
+        if context.time_range:
+            time_range = [
+                context.time_range[0].isoformat(),
+                context.time_range[1].isoformat(),
+            ]
+        full_system = system_prompt
+        if system_prompt is not None:
+            full_system = system_prompt.rstrip() + "\n\n" + block
+        return {
+            "backend": {
+                "vector": type(self._retriever).__name__ if self._retriever else "none",
+                "vector_enabled": self._retriever is not None,
+                "state": getattr(self._retriever, "_warm_state", "n/a")
+                if self._retriever is not None
+                else "none",
+            },
+            "input": {
+                "raw_query": strip_context_blocks(task_text) or task_text,
+                "task_description": task_text,
+                "recent_turns": [
+                    {"role": role, "text": text}
+                    for role, text in parse_recent_turns(task_text)
+                ],
+            },
+            "rewrite": {
+                "standalone_query": context.standalone_query,
+                "canonical_query": context.canonical_query,
+                "time_range": time_range,
+                "glossary": context.glossary,
+                "expanded_queries": context.expanded_queries,
+            },
+            "recall": recall,
+            "rerank": {
+                **diagnostics,
+                "selected_tables": ranked["tables"],
+                "selected_columns": [
+                    f"{card.get('table')}.{card.get('column')}"
+                    for card in ranked["columns"]
+                    if card.get("table") and card.get("column")
+                ],
+                "metrics": [card.get("text", "") for card in ranked["metrics"]],
+                "glossary": [card.get("term", "") for card in ranked["glossary"]],
+                "examples": examples,
+            },
+            "schema": {
+                "tables": ranked["tables"],
+                "columns": ranked["columns"],
+                "metrics": ranked["metrics"],
+                "joins": ranked["joins"],
+                "glossary": ranked["glossary"],
+                "enums": ranked["enums"],
+            },
+            "prompt": {
+                "context": block,
+                "context_chars": len(block),
+                "task_description": task_text,
+                "system_prompt": full_system,
+                "system_prompt_chars": len(full_system) if full_system else 0,
+            },
+            "sql": None,
+        }
+
+    def _render_context(self, query: str) -> str:
+        # Unit tests and lightweight callers may pass a render-only catalog.
+        # Keep that old contract instead of forcing the full semantic layer.
+        return self.build_trace(query)["prompt"]["context"]
 
     def _inject(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         message = request.system_message

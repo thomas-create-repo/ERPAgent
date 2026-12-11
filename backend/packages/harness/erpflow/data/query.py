@@ -75,8 +75,7 @@ def _query_hints(query: str) -> list[str]:
         hints.append("选装件 is_optional=true 默认不计入，除非用户明确要求。")
     if any(word in query for word in ("预警", "安全库存", "低于库存")):
         hints.append(
-            "库存预警使用 inventory.safety_stock（仓库级）；"
-            "不要用 parts.stock_warning_value 代替。"
+            "库存预警使用 inventory.safety_stock（仓库级）。"
         )
         hints.append(
             "按零件跨仓汇总时：sum(inventory.on_hand) < sum(inventory.safety_stock)，"
@@ -141,6 +140,20 @@ def resolve_time_range(text: str, today: date | None = None) -> tuple[date, date
         return start, last_month_end
     if "本月" in query or "这个月" in query:
         return today.replace(day=1), today
+
+    if "上季度" in query:
+        quarter = (today.month - 1) // 3
+        if quarter == 0:
+            year, start_month = today.year - 1, 10
+        else:
+            year, start_month = today.year, (quarter - 1) * 3 + 1
+        end_month = start_month + 2
+        return date(year, start_month, 1), date(
+            year, end_month, calendar.monthrange(year, end_month)[1]
+        )
+    if "本季度" in query or "这季度" in query:
+        start_month = ((today.month - 1) // 3) * 3 + 1
+        return date(today.year, start_month, 1), today
 
     if "去年" in query:
         year = today.year - 1
@@ -244,8 +257,9 @@ def _glossary_cards(
             for alias in aliases
         ):
             exact.append(card)
-    if exact:
-        cards = exact
+    # Precision first: without an exact term/synonym match, glossary cards are
+    # often just keyword noise (e.g. "零件" matching an unrelated term).
+    cards = exact
     return cards[:top_k]
 
 

@@ -20,7 +20,7 @@ def register_parts_tools(mcp: FastMCP):
             id: 零部件ID
 
         Returns:
-            零部件详细信息JSON，包含 partCode, name, model, specification, unit, purchasePrice, suggestedRetailPrice, stockWarningValue, supplierId, category, description
+            零部件详细信息JSON，包含 partCode, name, model, specification, unit, purchasePrice, suggestedRetailPrice, supplierId, category, description
         """
         result = await erp_client.get(f"/api/parts/get/{id}")
         return json.dumps(result, ensure_ascii=False, indent=2)
@@ -90,7 +90,7 @@ def register_parts_tools(mcp: FastMCP):
         specification: str = None,
         unit: str = None,
         suggested_retail_price: float = None,
-        stock_warning_value: int = None,
+        safety_stock: int = None,
         supplier_id: int = None,
         category: str = None,
         description: str = None,
@@ -105,7 +105,7 @@ def register_parts_tools(mcp: FastMCP):
             specification: 规格
             unit: 单位（个/套/件）
             suggested_retail_price: 建议零售价
-            stock_warning_value: 库存预警值
+            safety_stock: 仓库安全库存/库存预警值
             supplier_id: 供应商ID
             category: 分类
             description: 描述
@@ -121,7 +121,7 @@ def register_parts_tools(mcp: FastMCP):
             "specification": specification,
             "unit": unit,
             "suggestedRetailPrice": suggested_retail_price,
-            "stockWarningValue": stock_warning_value,
+            "safetyStock": safety_stock,
             "supplierId": supplier_id,
             "category": category,
             "description": description,

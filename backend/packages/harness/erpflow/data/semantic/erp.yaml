@@ -34,7 +34,6 @@ tables:
       unit: {type: text, description: 计量单位，例如 件/套/米}
       purchase_price: {type: numeric, description: 标准采购成本，可能过时}
       suggested_retail_price: {type: numeric, description: 建议零售价}
-      stock_warning_value: {type: integer, description: 零件级补货阈值；库存预警查询应使用 inventory.safety_stock，不要直接拿本字段和 on_hand 比较}
       supplier_id: {type: integer, description: 默认供应商ID}
       category: {type: text, description: 分类：发动机系统/制动系统/传动系统/悬挂系统/电气系统}
       description: {type: text, description: 零部件描述}
@@ -379,7 +378,7 @@ glossary:
   inventory_warning:
     term: 预警值
     synonyms: [库存预警, 低于预警值, 安全库存, 低于安全库存]
-    definition: 按零件跨仓汇总后，on_hand 小于 safety_stock；使用 inventory.safety_stock，不要用 parts.stock_warning_value 代替
+    definition: 按零件跨仓汇总后，on_hand 小于 safety_stock；使用 inventory.safety_stock
     tables: [inventory, parts]
 
 vehicle_aliases:
