@@ -33,6 +33,10 @@ prompt = '''你是摩托车零部件采购系统的数据查询专家。
    - 时间字段用 `purchase_orders.order_time`
    - 库存是「零件 × 仓库」粒度；问某个零件的总库存时先按 `part_id` 聚合，并区分 `on_hand`、`reserved`、`in_transit`
    - BOM / 报价：`bom.qty_per_unit`、`supplier_quotes.unit_price`；比较报价时要排除 `valid_to < current_date`、`is_active=false` 和 `unit <> parts.unit` 的行
+   - 车型：`vehicles.model_name` 可能含空格（如「骑士 150」）。用户说「骑士150」时，用
+     `replace(model_name, ' ', '') = replace('骑士150', ' ', '')` 或 `model_code = 'M-150A'`；
+     查 BOM 必须同时满足 `effective_from <= current_date` 且
+     `(effective_to IS NULL OR effective_to >= current_date)`。
    - 收货/质检/退货：`goods_receipt_lines`、`quality_inspections`、`purchase_return_lines`；订单已合格收货量在 `purchase_order_lines.received_qty`
 4. 调用 `run_readonly_sql` 执行。
 5. 返回结果。

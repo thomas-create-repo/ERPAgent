@@ -165,11 +165,36 @@ class SemanticCatalog:
                     "kind": "glossary",
                     "name": glossary_name,
                     "term": term,
+                    "synonyms": list(item.get("synonyms") or []),
                     "tables": tables,
                     "text": (
                         f"业务术语 {term}"
                         + (f"（同义词: {synonyms}）" if synonyms else "")
                         + f": {definition}"
+                    ),
+                }
+            )
+
+        # 车型别名：用户常说「骑士150」，库里 model_name 是「骑士 150」；
+        # 把常用别名做成 glossary 卡片，让 SQL Agent 直接拿到 model_code。
+        for model_code, aliases in self.data.get("vehicle_aliases", {}).items():
+            names = [str(item) for item in (aliases or []) if str(item).strip()]
+            if not names:
+                continue
+            term = names[0]
+            synonyms = "、".join(names[1:])
+            cards.append(
+                {
+                    "kind": "glossary",
+                    "name": f"vehicle_{model_code}",
+                    "term": term,
+                    "synonyms": names[1:],
+                    "tables": ["vehicles", "bom", "parts"],
+                    "text": (
+                        f"业务术语 {term}"
+                        + (f"（同义词: {synonyms}）" if synonyms else "")
+                        + f": 车型编码 {model_code}；"
+                        "查 BOM 时用 model_code 或 replace(model_name, ' ', '')。"
                     ),
                 }
             )
@@ -205,6 +230,22 @@ class SemanticCatalog:
         ]
         if not (query or "").strip():
             return [card for _, _, card in scored[: max(1, top_k)]]
+        matched = [item for item in scored if item[0] > 0]
+        matched.sort(key=lambda item: (-item[0], item[1]))
+        return [card for _, _, card in matched[: max(1, top_k)]]
+
+    def search_kind(
+        self, query: str, kind: str, top_k: int = 5
+    ) -> list[dict[str, Any]]:
+        """Search within one card kind (e.g. glossary), without kind mix bias."""
+        cards = [
+            card for card in self._cards
+            if str(card.get("kind") or "") == kind
+        ]
+        scored = [
+            (self._score(query, card["text"], kind), index, card)
+            for index, card in enumerate(cards)
+        ]
         matched = [item for item in scored if item[0] > 0]
         matched.sort(key=lambda item: (-item[0], item[1]))
         return [card for _, _, card in matched[: max(1, top_k)]]

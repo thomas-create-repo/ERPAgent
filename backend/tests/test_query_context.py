@@ -62,3 +62,11 @@ def test_build_query_context_resolves_follow_up_and_glossary():
     assert any(card["name"] == "core_supplier" for card in context.glossary)
     # 扩展问法只用于召回，且应使用 glossary 同义词。
     assert any("重点供应商" in q for q in context.expanded_queries)
+
+
+def test_query_context_adds_vehicle_bom_hints():
+    catalog = SemanticCatalog.load()
+    context = build_query_context("骑士150 2026款需要什么零部件", catalog)
+    text = "\n".join(context.notes())
+    assert "replace(model_name" in text
+    assert "effective_from" in text

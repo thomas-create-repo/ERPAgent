@@ -50,7 +50,30 @@ class DataQueryContext:
         if self.glossary:
             lines.append("- 业务术语:")
             lines.extend(f"  - {card.get('text', '')}" for card in self.glossary)
+        hints = _query_hints(self.standalone_query)
+        if hints:
+            lines.append("- 查询提示:")
+            lines.extend(f"  - {hint}" for hint in hints)
         return lines
+
+
+def _query_hints(query: str) -> list[str]:
+    """Deterministic hints for common ERP join/filter traps."""
+    hints: list[str] = []
+    if any(word in query for word in ("车型", "BOM", "bom", "零部件", "款")):
+        hints.append(
+            "车型名称可能含空格（如「骑士 150」）；用 "
+            "replace(model_name, ' ', '') 匹配，或直接用 model_code。"
+        )
+        hints.append(
+            "BOM 必须同时满足 effective_from <= current_date 且 "
+            "(effective_to IS NULL OR effective_to >= current_date)。"
+        )
+    if "选装" not in query and any(
+        word in query for word in ("BOM", "bom", "零部件")
+    ):
+        hints.append("选装件 is_optional=true 默认不计入，除非用户明确要求。")
+    return hints
 
 
 def parse_recent_turns(task_text: str) -> list[tuple[str, str]]:
@@ -184,19 +207,37 @@ def _glossary_cards(
     *,
     top_k: int = 4,
 ) -> list[dict[str, Any]]:
+    cards: list[dict[str, Any]] = []
     if retriever is not None:
         try:
             cards = retriever.search_cards(
                 query, kinds=("glossary",), top_k=top_k
             )
-            if cards:
-                return cards
         except Exception:
-            pass
-    return [
-        card for card in catalog.search(query, top_k=top_k * 4)
-        if card.get("kind") == "glossary"
-    ][:top_k]
+            cards = []
+    if not cards:
+        search_kind = getattr(catalog, "search_kind", None)
+        if callable(search_kind):
+            cards = search_kind(query, "glossary", top_k=top_k * 2)
+        else:
+            cards = [
+                card for card in catalog.search(query, top_k=top_k * 4)
+                if card.get("kind") == "glossary"
+            ]
+    # If the user wrote an exact term/synonym, don't mix in other glossary
+    # entries that only share a common prefix (e.g. 骑士150 vs 骑士125).
+    normalized_query = re.sub(r"\s+", "", query.lower())
+    exact = []
+    for card in cards:
+        aliases = [card.get("term"), *(card.get("synonyms") or [])]
+        if any(
+            alias and re.sub(r"\s+", "", str(alias).lower()) in normalized_query
+            for alias in aliases
+        ):
+            exact.append(card)
+    if exact:
+        cards = exact
+    return cards[:top_k]
 
 
 def _expanded_queries(

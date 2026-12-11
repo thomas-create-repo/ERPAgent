@@ -98,8 +98,8 @@ tables:
     description: 摩托车车型主数据
     columns:
       id: {type: integer, description: 车型主键}
-      model_code: {type: text, description: 车型编码，例如 M-250A}
-      model_name: {type: text, description: 车型名称}
+      model_code: {type: text, description: 车型编码，例如 M-250A, aliases: [车型代码, 型号]}
+      model_name: {type: text, description: "车型名称，可能含空格（如「骑士 150」）；精确匹配时用 replace(model_name, ' ', '') 或 model_code"}
       model_year: {type: integer, description: 年款}
       variant: {type: text, description: 配置，例如 standard}
       category: {type: text, description: street/cruiser/offroad/electric}
@@ -377,6 +377,18 @@ glossary:
     definition: 采购订单明细的数量乘以成交单价之和
     tables: [purchase_orders, purchase_order_lines]
 
+vehicle_aliases:
+  M-125A: [骑士125, 骑士 125]
+  M-150A: [骑士150, 骑士 150]
+  M-250A: [巡航250, 巡航 250]
+  M-300A: [巡航300, 巡航 300]
+  C-650: [巡航650, 巡航 650]
+  C-800: [远征800, 远征 800]
+  E-1000: [电摩1000, 电摩 1000]
+  S-400: [街霸400, 街霸 400]
+  S-500: [街霸500, 街霸 500]
+  T-200: [越野200, 越野 200]
+
 enums:
   purchase_order_status:
     draft: 草稿
@@ -619,3 +631,16 @@ examples:
       join suppliers s on s.id = p.supplier_id
       where s.name like '%博世%'
       order by p.id
+  - question: 骑士150 2026款需要什么零部件
+    tables: [vehicles, bom, parts]
+    sql: |
+      select p.part_code, p.name, p.specification,
+             b.qty_per_unit, b.position, b.is_optional
+      from vehicles v
+      join bom b on b.vehicle_id = v.id
+      join parts p on p.id = b.part_id
+      where replace(v.model_name, ' ', '') = replace('骑士150', ' ', '')
+        and v.model_year = 2026
+        and b.effective_from <= current_date
+        and (b.effective_to is null or b.effective_to >= current_date)
+      order by b.position, p.part_code

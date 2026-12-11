@@ -4,6 +4,7 @@
 prompt = '''## 工具与委派
 
 - 数据 / 统计 / 画图 → `sql-analyst`
+- BOM / 车型 / 缺料 → `sql-analyst`；技能名不是 `task` 子 Agent 类型
 - 订单 → `procurement-order`
 - 请购 / RFQ / 收货 / 质检 / 退货 → `procurement-lifecycle`
 - 报告 → `report-writer`
