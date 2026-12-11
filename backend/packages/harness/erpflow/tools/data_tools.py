@@ -162,6 +162,39 @@ def build_data_tools(
         return _dumps(payload)
 
     @tool
+    async def find_vehicle(query: str, model_year: int = 0) -> str:
+        """按车型名称或车型编码模糊查找车型，返回 id / model_code / model_name / 年款。
+
+        用户说「骑士150」「骑士 150」「M-150A」时先用本工具确认车型；
+        不要直接用 model_name = '骑士150' 精确匹配。
+        """
+        term = " ".join((query or "").split())
+        if not term:
+            return _dumps({"error": "请提供车型名称或编码"})
+        escaped = term.replace("'", "''")
+        compact = escaped.replace(" ", "")
+        year_clause = f" AND model_year = {int(model_year)}" if int(model_year) > 0 else ""
+        sql = (
+            "SELECT id, model_code, model_name, model_year, variant, status "
+            "FROM vehicles "
+            "WHERE (replace(lower(model_name), ' ', '') LIKE "
+            f"'%{compact.lower()}%' OR lower(model_code) LIKE '%{escaped.lower()}%')"
+            f"{year_clause} "
+            "ORDER BY model_year DESC, model_code "
+            "LIMIT 20"
+        )
+        try:
+            result = await asyncio.to_thread(source.query, sql)
+        except Exception as exc:
+            agent_logger.warning(f"find_vehicle({term}) failed: {exc}")
+            return _dumps({"error": f"车型查询失败: {exc}"})
+        rows = [
+            dict(zip(result.columns, row, strict=True))
+            for row in result.rows
+        ]
+        return _dumps({"query": term, "vehicles": rows, "count": len(rows)})
+
+    @tool
     async def search_schema(query: str, top_k: int = 5) -> str:
         """按自然语言问题检索相关的表、字段、指标、join 和枚举。"""
         cards = await asyncio.to_thread(
@@ -180,6 +213,7 @@ def build_data_tools(
     return [
         list_tables,
         describe_table,
+        find_vehicle,
         run_readonly_sql,
         get_query_result,
         search_schema,

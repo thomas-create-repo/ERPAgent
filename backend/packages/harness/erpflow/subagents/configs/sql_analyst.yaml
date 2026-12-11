@@ -12,6 +12,7 @@ tools:
   - search_sql_examples
   - list_tables
   - describe_table
+  - find_vehicle
   - run_readonly_sql
   - get_query_result
   - generate_chart

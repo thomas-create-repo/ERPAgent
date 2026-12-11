@@ -70,3 +70,14 @@ def test_query_context_adds_vehicle_bom_hints():
     text = "\n".join(context.notes())
     assert "replace(model_name" in text
     assert "effective_from" in text
+
+
+def test_query_context_disambiguates_inventory_warning():
+    catalog = SemanticCatalog.load()
+    context = build_query_context(
+        "帮我找出低于预警值的零部件都是用于哪些车型", catalog
+    )
+    text = "\n".join(context.notes())
+    assert any(card["term"] == "预警值" for card in context.glossary)
+    assert "inventory.safety_stock" in text
+    assert "parts.stock_warning_value" in text

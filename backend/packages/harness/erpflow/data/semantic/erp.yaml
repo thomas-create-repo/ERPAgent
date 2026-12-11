@@ -34,7 +34,7 @@ tables:
       unit: {type: text, description: 计量单位，例如 件/套/米}
       purchase_price: {type: numeric, description: 标准采购成本，可能过时}
       suggested_retail_price: {type: numeric, description: 建议零售价}
-      stock_warning_value: {type: integer, description: 库存预警值}
+      stock_warning_value: {type: integer, description: 零件级补货阈值；库存预警查询应使用 inventory.safety_stock，不要直接拿本字段和 on_hand 比较}
       supplier_id: {type: integer, description: 默认供应商ID}
       category: {type: text, description: 分类：发动机系统/制动系统/传动系统/悬挂系统/电气系统}
       description: {type: text, description: 零部件描述}
@@ -79,7 +79,7 @@ tables:
       on_hand: {type: integer, description: 在库数量, aliases: [库存数量, 现存量]}
       reserved: {type: integer, description: 已预留数量}
       in_transit: {type: integer, description: 在途数量}
-      safety_stock: {type: integer, description: 安全库存}
+      safety_stock: {type: integer, description: 仓库级安全库存/库存预警值；判断库存低于预警值时使用本字段}
       reorder_point: {type: integer, description: 补货点}
       bin_location: {type: text, description: 库位}
       updated_at: {type: timestamp, description: 更新时间}
@@ -376,6 +376,11 @@ glossary:
     synonyms: [采购额, 采购总额]
     definition: 采购订单明细的数量乘以成交单价之和
     tables: [purchase_orders, purchase_order_lines]
+  inventory_warning:
+    term: 预警值
+    synonyms: [库存预警, 低于预警值, 安全库存, 低于安全库存]
+    definition: 按零件跨仓汇总后，on_hand 小于 safety_stock；使用 inventory.safety_stock，不要用 parts.stock_warning_value 代替
+    tables: [inventory, parts]
 
 vehicle_aliases:
   M-125A: [骑士125, 骑士 125]
@@ -631,16 +636,3 @@ examples:
       join suppliers s on s.id = p.supplier_id
       where s.name like '%博世%'
       order by p.id
-  - question: 骑士150 2026款需要什么零部件
-    tables: [vehicles, bom, parts]
-    sql: |
-      select p.part_code, p.name, p.specification,
-             b.qty_per_unit, b.position, b.is_optional
-      from vehicles v
-      join bom b on b.vehicle_id = v.id
-      join parts p on p.id = b.part_id
-      where replace(v.model_name, ' ', '') = replace('骑士150', ' ', '')
-        and v.model_year = 2026
-        and b.effective_from <= current_date
-        and (b.effective_to is null or b.effective_to >= current_date)
-      order by b.position, p.part_code

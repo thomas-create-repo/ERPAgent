@@ -73,6 +73,15 @@ def _query_hints(query: str) -> list[str]:
         word in query for word in ("BOM", "bom", "零部件")
     ):
         hints.append("选装件 is_optional=true 默认不计入，除非用户明确要求。")
+    if any(word in query for word in ("预警", "安全库存", "低于库存")):
+        hints.append(
+            "库存预警使用 inventory.safety_stock（仓库级）；"
+            "不要用 parts.stock_warning_value 代替。"
+        )
+        hints.append(
+            "按零件跨仓汇总时：sum(inventory.on_hand) < sum(inventory.safety_stock)，"
+            "先按 part_id 聚合再比较。"
+        )
     return hints
 
 

@@ -209,6 +209,46 @@ def test_qdrant_warmup_probes_after_loading():
     retriever.close()
 
 
+def test_find_vehicle_uses_fuzzy_name_and_code():
+    import asyncio
+    import json
+
+    from erpflow.data.types import QueryResult
+    from erpflow.tools.data_tools import build_data_tools
+
+    class _Source:
+        def __init__(self):
+            self.sql = ""
+
+        def query(self, sql, max_rows=None):
+            self.sql = sql
+            return QueryResult(
+                sql=sql,
+                columns=[
+                    "id",
+                    "model_code",
+                    "model_name",
+                    "model_year",
+                    "variant",
+                    "status",
+                ],
+                rows=[[17, "M-150A", "骑士 150", 2026, "standard", 1]],
+                row_count=1,
+            )
+
+    source = _Source()
+    tools = {
+        tool.name: tool
+        for tool in build_data_tools(source, __import__("types").SimpleNamespace())
+    }
+    payload = json.loads(
+        asyncio.run(tools["find_vehicle"].ainvoke({"query": "骑士150", "model_year": 2026}))
+    )
+    assert payload["vehicles"][0]["model_code"] == "M-150A"
+    assert "replace(lower(model_name), ' ', '')" in source.sql
+    assert "model_year = 2026" in source.sql
+
+
 def test_sql_analyst_resolves_only_data_tools():
     from erpflow.data import get_data_source, get_semantic_catalog
     from erpflow.subagents.loader import load_subagent_configs, resolve_subagent_tools
@@ -220,6 +260,7 @@ def test_sql_analyst_resolves_only_data_tools():
     assert {tool.name for tool in sql["tools"]} == {
         "list_tables",
         "describe_table",
+        "find_vehicle",
         "run_readonly_sql",
         "get_query_result",
         "search_schema",

@@ -23,7 +23,9 @@ prompt = '''你是摩托车零部件采购系统的数据查询专家。
 
 1. 从语义层上下文确认要用的表和 join 关系。**上下文里已有的信息不要再检索**；
    先直接写 SQL，不要习惯性先调 `search_schema` / `list_tables`（那会白跑一轮）。
-2. 只有上下文确实缺字段时才 `describe_table`；缺示例时才 `search_sql_examples`。
+2. 车型名称/编码不确定时，先用 `find_vehicle` 模糊确认车型；不要用
+   `model_name = '骑士150'` 这种精确等号（库里可能是「骑士 150」）。
+3. 只有上下文确实缺字段时才 `describe_table`；缺示例时才 `search_sql_examples`。
 3. 生成一条 SQL：
    - 只允许 `SELECT` / `WITH`
    - 不要写 `INSERT / UPDATE / DELETE / DROP / ALTER / CREATE / TRUNCATE`
