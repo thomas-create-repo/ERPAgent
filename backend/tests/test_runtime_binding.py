@@ -42,7 +42,8 @@ def test_sync_tool_call_binds_and_resets_context():
         assert middleware.wrap_tool_call(_request(run_store), handler) == "ok"
         assert seen["sandbox"] is alice
         assert seen["user"] == "alice"
-        assert seen["store"] is run_store
+        # 构建图时传入的 Store 优先：框架注入的 run store 可能是进程内实现。
+        assert seen["store"] == "build-store"
 
         # 调用结束后必须复位，不能污染下一个工具/请求。
         assert get_sandbox() is None
@@ -93,8 +94,22 @@ def test_bound_user_without_sandbox_does_not_fall_back_to_default_user():
         set_sandbox(None, "default_user")
 
 
-def test_runtime_store_preferred_over_build_store():
+def test_build_store_preferred_over_runtime_store():
+    """langgraph dev 会把进程内 Store 塞进 runtime；不能让它顶掉 Postgres store。"""
     middleware = RuntimeBindingMiddleware("u1", store="build-store")
+    run_store = object()
+    seen = {}
+
+    def handler(_request):
+        seen["store"] = get_current_store()
+        return "ok"
+
+    middleware.wrap_tool_call(_request(run_store), handler)
+    assert seen["store"] == "build-store"
+
+
+def test_runtime_store_used_when_build_store_missing():
+    middleware = RuntimeBindingMiddleware("u3", store=None)
     run_store = object()
     seen = {}
 

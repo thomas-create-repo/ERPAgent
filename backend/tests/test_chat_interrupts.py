@@ -51,6 +51,7 @@ class ChatInterruptTests(unittest.IsolatedAsyncioTestCase):
     async def run_stream(self, parts):
         client = FakeClient(parts)
         with ExitStack() as stack:
+            stack.enter_context(patch.object(chat_stream, "_use_server_backend", return_value=True))
             stack.enter_context(patch.object(chat_stream, "get_client", return_value=client))
             # 读写在 repositories 里，按模块分别替换（各模块自己持有引用）。
             # get_display_messages 的返回值会被直接 .append()，必须给真 list；

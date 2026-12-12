@@ -159,6 +159,7 @@ class ChatStreamSdkTests(unittest.IsolatedAsyncioTestCase):
         client = FakeClient(parts if parts is not None else SDK_PARTS)
 
         with ExitStack() as stack:
+            stack.enter_context(patch.object(chat_stream, "_use_server_backend", return_value=True))
             stack.enter_context(patch.object(chat_stream, "get_client", return_value=client))
             stack.enter_context(patch.object(
                 chat_stream,

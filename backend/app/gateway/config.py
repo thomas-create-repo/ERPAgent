@@ -10,8 +10,9 @@ from pydantic import BaseModel
 # 默认只允许本地前端；部署时用 CORS_ORIGINS 覆盖（逗号分隔）
 DEFAULT_CORS_ORIGINS = ["http://localhost:3000"]
 
-# 后端形态：server = 网关通过 langgraph-sdk 调用 LangGraph Server（默认）
-DEFAULT_AGENT_BACKEND = "server"
+# 后端形态：local = 网关进程内直接运行 Agent（默认）
+#           server = 网关通过 langgraph-sdk 调用独立的 LangGraph Server
+DEFAULT_AGENT_BACKEND = "local"
 DEFAULT_LANGGRAPH_URL = "http://localhost:2024"
 
 _gateway_config: "GatewayConfig | None" = None

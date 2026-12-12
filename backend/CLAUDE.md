@@ -29,8 +29,8 @@ erpflow  →  app     禁止
 
 | 进程 | 命令（都在 `backend/` 下） | 端口 |
 |---|---|---|
-| Agent 服务 | `uv run langgraph dev --no-browser --no-reload` | 2024 |
-| 网关 | `uv run python -m app.gateway.app` | 8000 |
+| 网关（默认 `AGENT_BACKEND=local`，Agent 在同进程） | `uv run python -m app.gateway.app` | 8000 |
+| LangGraph Server（仅 `AGENT_BACKEND=server`） | `uv run langgraph dev --no-browser --no-reload` | 2024 |
 | Mock ERP | `uv run python -m erp_mock.main` | 8081 |
 | MCP Server（可选） | `uv run python -m app.mcp_server.main` | 9000 |
 

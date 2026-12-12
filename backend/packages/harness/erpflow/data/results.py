@@ -13,17 +13,21 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from ..log_utils import web_logger
 from ..run_config import current_thread_id
 from ..runtime_context import get_current_store, get_current_user_id
 from .types import QueryResult
 
 MAX_RESULTS = 50
-TTL_SECONDS = 24 * 60 * 60
+# LangGraph Store 的 ttl 单位是分钟。
+TTL_MINUTES = 24 * 60
+TTL_SECONDS = TTL_MINUTES * 60
 MAX_STORED_ROWS = 500
 MAX_STORED_BYTES = 200_000
 
 _FALLBACK: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
 _FALLBACK_LOCK = threading.Lock()
+_warned_no_store = False
 
 
 def _now() -> datetime:
@@ -93,16 +97,24 @@ class QueryResultStore:
             try:
                 if getattr(self._store, "supports_ttl", False):
                     self._store.put(
-                        self.namespace, result_id, record, ttl=TTL_SECONDS
+                        self.namespace, result_id, record, ttl=TTL_MINUTES
                     )
                 else:
                     self._store.put(self.namespace, result_id, record)
                 self._prune_store()
                 return result_id
-            except Exception:
-                # A store failure must not fail the SQL query; fall back to the
-                # process-local cache so the current run can still use it.
-                pass
+            except Exception as exc:
+                # 写 Store 失败不能拖垮 SQL；但必须留下日志，否则“结果没存下来”是隐形的。
+                web_logger.warning(
+                    f"Query result store write failed ({exc}); keeping {result_id} in process memory only"
+                )
+        else:
+            global _warned_no_store
+            if not _warned_no_store:
+                _warned_no_store = True
+                web_logger.warning(
+                    "Query result store: no BaseStore bound; results live in process memory only"
+                )
 
         with _FALLBACK_LOCK:
             bucket = _FALLBACK.setdefault(self._fallback_key, {})
@@ -213,4 +225,4 @@ class QueryResultStore:
             bucket.pop(key, None)
 
 
-__all__ = ["MAX_RESULTS", "TTL_SECONDS", "QueryResultStore"]
+__all__ = ["MAX_RESULTS", "TTL_MINUTES", "TTL_SECONDS", "QueryResultStore"]

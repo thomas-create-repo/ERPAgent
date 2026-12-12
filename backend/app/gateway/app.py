@@ -4,7 +4,8 @@ FastAPI Gateway 装配入口
 职责边界：
 - 只做装配：lifespan、router 注册、静态下载路由、健康检查
 - 不实现业务逻辑；业务编排在 ``app.services``，数据访问在 ``app.repositories``
-- 不承载 Agent 生命周期：Agent 只活在 LangGraph Server 进程
+- 不承载 Agent 生命周期：Agent 在 ``AGENT_BACKEND=local`` 时随建图懒加载到本进程；
+  ``AGENT_BACKEND=server`` 时只活在 LangGraph Server 进程
 - 运行：在 ``backend/`` 下 ``uv run python -m app.gateway.app``（监听 8000）
 """
 import asyncio
@@ -41,11 +42,28 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理。"""
     config = get_gateway_config()
     web_logger.info(f"Starting ERP Agent Gateway on {config.host}:{config.port}")
+    local_backend = config.agent_backend.strip().lower() != "server"
+    if local_backend:
+        # 进程内后端：checkpointer 在事件循环里创建，再交给建图线程复用。
+        from erpflow.agent.graph_cache import set_checkpointer_factory
+        from erpflow.checkpointer import make_inprocess_checkpointer
+
+        saver = await make_inprocess_checkpointer()
+        set_checkpointer_factory(lambda: saver)
+        web_logger.info("Agent backend: local (in-process)")
+    else:
+        web_logger.info(f"Agent backend: server ({config.langgraph_url})")
     try:
         yield
     finally:
         web_logger.info("Shutting down ERP Agent Gateway...")
         await close_postgres_pool()
+        if local_backend:
+            from erpflow.checkpointer import close_inprocess_checkpointer
+            from erpflow.store import close_store
+
+            await close_inprocess_checkpointer()
+            close_store()
 
 
 def create_app() -> FastAPI:

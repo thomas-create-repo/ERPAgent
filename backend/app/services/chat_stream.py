@@ -6,15 +6,21 @@
 - ``sse``（sse.py）             负责线格式
 - 本模块                         负责把上面几件事串成一次请求的生命周期
 
-读流统一走 ``langgraph_sdk.runs.stream``：StreamPart 先经 ``langgraph_adapter``
-抹平差异，再交给同一个 ``ChatTurn``，事件名/顺序/字段由 ``ChatTurn`` 决定。
+读流有两种来源，都先归一成 ``(namespace, mode, chunk)`` 再交给 ``ChatTurn``：
+
+- ``AGENT_BACKEND=local``（默认）：``local_agent.stream_agent`` 进程内跑图
+- ``AGENT_BACKEND=server``：``langgraph_sdk.runs.stream`` 调独立 Server
+
+``langgraph_adapter`` 负责抹平两种来源在事件名/载荷上的差异。
 """
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
 from datetime import datetime
 from functools import partial
+from typing import Any
 
+from app.gateway.config import get_gateway_config
 from app.repositories.conversations import (
     get_display_messages,
     save_display_messages,
@@ -208,6 +214,25 @@ def _server_error_message(data) -> str:
     return str(data)
 
 
+async def _adapt_inprocess_stream(
+    stream: AsyncIterator[tuple[tuple[str, ...], str, Any]],
+) -> AsyncGenerator[tuple[list[str], str, object]]:
+    """把进程内 ``astream`` 的 ``(namespace, mode, chunk)`` 转成适配层输入。
+
+    事件名按 server 的形状拼：``values|analyst:1``；主图没有后缀。
+    """
+    async for namespace, mode, chunk in stream:
+        event = mode if not namespace else f"{mode}|{'|'.join(namespace)}"
+        adapted = adapt_stream_part(event, chunk)
+        if adapted is not None:
+            yield adapted
+
+
+def _use_server_backend() -> bool:
+    """是否走 LangGraph Server（``AGENT_BACKEND=server``）。"""
+    return get_gateway_config().agent_backend.strip().lower() == "server"
+
+
 def _server_config(thread_id: str, user_id: str, username: str) -> dict:
     """Server 侧图工厂只读 configurable；用户身份必须在这里，不能走 context。
 
@@ -252,7 +277,7 @@ async def stream_chat_response(
     刻意不先 yield：用户消息要先落库再开始推事件，
     否则客户端在第一个事件后就断开时，这句话会彻底丢失。
     """
-    client = get_client()
+    client = get_client() if _use_server_backend() else None
     sdk_thread_id = server_thread_id(thread_id)
     display_messages, resume_payload = await _prepare_turn(message, thread_id, resume_data)
     turn = ChatTurn(thread_id, display_messages)
@@ -260,30 +285,44 @@ async def stream_chat_response(
     yield sse_event("thinking", {"status": "start", "phase": "initializing"})
 
     try:
-        # 历史 thread 只存在网关 PostgreSQL 里，服务端没有对应 thread 时 run 会被拒
-        await client.threads.create(thread_id=sdk_thread_id, if_exists="do_nothing")
+        if client is not None:
+            # 历史 thread 只存在网关 PostgreSQL 里，服务端没有对应 thread 时 run 会被拒
+            await client.threads.create(thread_id=sdk_thread_id, if_exists="do_nothing")
 
         yield sse_event("thinking", {"status": "start"})
 
-        run_args: dict = (
-            {"command": resume_payload}
-            if resume_payload is not None
-            else {"input": {"messages": [{"role": "user", "content": message}]}}
-        )
-        stream = client.runs.stream(
-            sdk_thread_id,
-            ASSISTANT_ID,
-            config=_server_config(sdk_thread_id, user_id, username),
-            stream_mode=STREAM_MODES,
-            stream_subgraphs=True,
-            **run_args,
-        )
+        if client is not None:
+            run_args: dict = (
+                {"command": resume_payload}
+                if resume_payload is not None
+                else {"input": {"messages": [{"role": "user", "content": message}]}}
+            )
+            stream = client.runs.stream(
+                sdk_thread_id,
+                ASSISTANT_ID,
+                config=_server_config(sdk_thread_id, user_id, username),
+                stream_mode=STREAM_MODES,
+                stream_subgraphs=True,
+                **run_args,
+            )
+            source = _adapt_server_stream(stream)
+        else:
+            from app.services.local_agent import stream_agent
+
+            stream = stream_agent(
+                message=message,
+                thread_id=sdk_thread_id,
+                user_id=user_id,
+                username=username,
+                resume_payload=resume_payload,
+            )
+            source = _adapt_inprocess_stream(stream)
 
         try:
             async for event in _with_heartbeat(
                 _stream_turn(
                     turn,
-                    _adapt_server_stream(stream),
+                    source,
                     thread_id,
                     on_complete=partial(turn.finish_completed, user_id, message),
                 )
@@ -292,7 +331,9 @@ async def stream_chat_response(
         finally:
             # 中断分支会提前 return / 客户端断流会取消生成器；
             # 不关掉流会让服务端 run 一直挂着。
-            await stream.aclose()
+            closer = getattr(stream, "aclose", None)
+            if closer is not None:
+                await closer()
 
     except Exception as exc:
         web_logger.error(f"Stream error for thread {thread_id}: {exc}", exc_info=True)

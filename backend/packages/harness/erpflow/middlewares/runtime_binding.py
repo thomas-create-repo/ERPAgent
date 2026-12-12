@@ -49,9 +49,9 @@ class RuntimeBindingMiddleware(AgentMiddleware):
 
     def _bind(self, request: ToolCallRequest):
         runtime = getattr(request, "runtime", None)
-        store = getattr(runtime, "store", None)
-        if store is None:
-            store = self._store
+        # 优先用构建图时显式传入的 Store：langgraph dev 会在 runtime 里塞一个
+        # 进程内 Store，优先用它会导致数据写进内存、进程一退就丢。
+        store = self._store if self._store is not None else getattr(runtime, "store", None)
         return bind_runtime(self._user_id, store), bind_sandbox(self._user_id)
 
     def wrap_tool_call(

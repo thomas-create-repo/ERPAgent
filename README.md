@@ -138,27 +138,22 @@ uv run python -m erp_mock.main
 
 这是一个 FastAPI + PostgreSQL 的本地 ERP，保留 Agent 需要的 23 个基础接口，并新增车型/BOM、报价、请购、RFQ、收货、质检、退货、多仓库存和库存流水接口。要接真实 ERP 时这一步不用起，改 `.env` 的 `ERP_BASE_URL` 即可。
 
-**终端 2：Agent 服务（LangGraph Server，:2024）**
-
-```bash
-cd backend
-uv run langgraph dev --no-browser --no-reload
-```
-
-图入口在 `langgraph.json`：`erpflow.graph:make_lead_agent`，checkpointer 由 `erpflow/checkpointer.py` 提供。
-
-**终端 3：后端网关（:8000）**
+**终端 2：后端网关（:8000，Agent 也在这个进程里）**
 
 ```bash
 cd backend
 uv run python -m app.gateway.app
 ```
 
-> 两个入口都用 `python -m`，cwd 自动进 `sys.path`，不需要设置 `PYTHONPATH`。
+> 默认 `AGENT_BACKEND=local`：网关直接构建并运行 Agent，checkpointer 和 Store
+> 都在本进程内、连同一个 PostgreSQL。不需要再单独起 LangGraph Server。
+>
+> 想用 LangGraph Studio 调试时，把 `.env` 改成 `AGENT_BACKEND=server`，
+> 另开终端跑 `uv run langgraph dev --no-browser --no-reload`（:2024）即可。
 
 49 个 ERP 工具默认进程内加载，不需要单独启动 MCP Server：23 个基础工具 + 车型/BOM、报价、请购、RFQ、收货、质检、退货、多仓库存和库存流水。它们只给子 Agent，不注册到主 Agent。
 
-**终端 4：前端（:3000）**
+**终端 3：前端（:3000）**
 
 ```bash
 cd frontend

@@ -10,6 +10,7 @@ LangGraph Server 在事件循环线程里调用图工厂；``create_main_agent``
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,16 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="graph-build")
 _graphs: dict[str, CompiledStateGraph] = {}
 _pending: dict[str, Future] = {}
 _lock = threading.Lock()
+
+# 进程内后端（AGENT_BACKEND=local）由网关注入 checkpointer 工厂；
+# server 模式保持 None，让 LangGraph Server 通过 config 注入。
+_checkpointer_factory: Callable[[], object] | None = None
+
+
+def set_checkpointer_factory(factory: Callable[[], object] | None) -> None:
+    """注册 checkpointer 工厂（在首次建图之前调用）。"""
+    global _checkpointer_factory
+    _checkpointer_factory = factory
 
 # 进程级预热只跑一次：MCP 工具 / Store / 沙箱维护线程。
 _warmup_lock = threading.Lock()
@@ -120,7 +131,7 @@ def _build(user_context: ProcurementContext, enable_sandbox: bool = True):
 
     return create_main_agent(
         user_context=user_context,
-        checkpointer=None,   # server 注入
+        checkpointer=_checkpointer_factory() if _checkpointer_factory else None,
         store=get_store(),
         enable_sandbox=enable_sandbox,
     )

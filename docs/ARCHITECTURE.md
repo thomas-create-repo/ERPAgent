@@ -7,15 +7,16 @@
 ```
 Frontend (Next.js :3000)
   │  SSE：thinking / token / tool_start / tool_result / phase / todo_update / interrupt / done
-LangGraph Server (:2024)        ← uv run langgraph dev（Agent 跑在这一侧）
-  │  图入口：langgraph.json → erpflow.graph:make_lead_agent
-  │  checkpointer：erpflow/checkpointer.py（PostgreSQL 优先，失败回退内存）
-  │  工具 / 子 Agent / 16 个中间件 / ERP 集成 / 沙箱预热池都在这一侧
 Gateway (FastAPI :8000)         ← uv run python -m app.gateway.app
   │  routers/：chat.py（HTTP 语义）/ history.py（会话 CRUD）/ mcp.py（MCP 开关）
-  │  services/：chat_stream（会话·锁·租约）chat_turn（chunk→SSE）hitl sse
+  │  services/：chat_stream（事件编排）chat_turn（chunk→SSE）hitl sse local_agent
   │  repositories/：conversations（会话/消息/追踪）
-  │  ⚠️ 当前仍以进程内方式装配 Agent（agent_session）；切 langgraph-sdk 是迁移剩余项
+  │  AGENT_BACKEND=local（默认）：Agent 在本进程内运行
+  │    └ 图入口 erpflow.agent.graph_cache → build.create_main_agent
+  │    └ checkpointer：erpflow/checkpointer.py（PostgresSaver，进程内单例）
+  │    └ store：erpflow/store.py（PostgresStore，进程内单例）
+  │  AGENT_BACKEND=server：改走 langgraph-sdk → LangGraph Server (:2024)
+  │    └ 只有在需要 LangGraph Studio 调图时才用
 ERP 后端 (:8081)
   │  仓库自带 Mock（FastAPI + PostgreSQL），实现 23 个基础接口 + 生命周期接口
   └ 也可以改 ERP_BASE_URL 指向真实 Java ERP
